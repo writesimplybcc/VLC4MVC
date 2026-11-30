@@ -1,0 +1,229 @@
+From 8fbf7dca85548604130db82a87ac67a500ab30f5 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Mon, 30 Nov 2026 19:40:54 +0800
+Subject: [PATCH] VLC4MVC Core: Anti-deadlock flow control, mvcC extradata
+ parsing, and AVCC multi-slice fix
+
+---
+ modules/codec/vlc4mvc.c    | 106 ++++++++++++++++++++++++++-----------
+ modules/demux/mkv/util.cpp |  24 +++++++--
+ 2 files changed, 94 insertions(+), 36 deletions(-)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index d2361aa114..23bc9b91d7 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -13,6 +13,7 @@
+ #include <vlc_picture.h>
+ 
+ #include <sched.h>
++#include <unistd.h>
+ #if defined(__ARM_NEON) || defined(__aarch64__)
+ # include <arm_neon.h>
+ #endif
+@@ -55,7 +56,7 @@ vlc_module_begin ()
+     add_integer("vlc4mvc-output", 0, VLC4MVC_OUTPUT_TEXT, VLC4MVC_OUTPUT_LONGTEXT, false)
+         change_integer_list(pi_output_values, ppsz_output_descriptions)
+     add_bool("vlc4mvc-swap-eyes", false, VLC4MVC_SWAP_TEXT, VLC4MVC_SWAP_LONGTEXT, false)
+-    add_integer("vlc4mvc-threads", 4, VLC4MVC_THREADS_TEXT, VLC4MVC_THREADS_LONGTEXT, false)
++    add_integer("vlc4mvc-threads", 0, VLC4MVC_THREADS_TEXT, VLC4MVC_THREADS_LONGTEXT, false)
+ vlc_module_end ()
+ 
+ /*****************************************************************************
+@@ -499,6 +500,23 @@ static void OutputFrames(decoder_t *p_dec)
+ /*****************************************************************************
+  * Send NAL with flow control
+  *****************************************************************************/
++static inline bool is_annexb_nal(const uint8_t *p, size_t sz)
++{
++    if (sz >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 1)
++    {
++        uint8_t nh = p[3];
++        uint8_t t = nh & 0x1f;
++        return ((nh & 0x80) == 0 && t >= 1 && t <= 31);
++    }
++    if (sz >= 5 && p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 1)
++    {
++        uint8_t nh = p[4];
++        uint8_t t = nh & 0x1f;
++        return ((nh & 0x80) == 0 && t >= 1 && t <= 31);
++    }
++    return false;
++}
++
+ static void SendNalWithRetry(decoder_t *p_dec, const uint8_t *nal, size_t size, vlc_tick_t pts)
+ {
+     decoder_sys_t *p_sys = p_dec ? p_dec->p_sys : NULL;
+@@ -506,9 +524,22 @@ static void SendNalWithRetry(decoder_t *p_dec, const uint8_t *nal, size_t size,
+         return;
+ 
+     int res;
++    int retry = 0;
+     while ((res = edge264mvc_send_nal(p_sys->decoder, nal, size, pts, 0)) == EDGE264MVC_AGAIN)
+     {
+         OutputFrames(p_dec);
++        retry++;
++        if (retry > 8)
++        {
++            usleep(500); // 500us yield to let worker threads complete slices
++        }
++        if (retry > 64)
++        {
++            msg_Warn(p_dec, "VLC4MVC: deadlock breaking on NAL size %zu (retry %d), forcing flush", size, retry);
++            edge264mvc_send_end(p_sys->decoder);
++            OutputFrames(p_dec);
++            break;
++        }
+         sched_yield();
+     }
+ }
+@@ -521,8 +552,7 @@ static void FeedBuffer(decoder_t *p_dec, const uint8_t *p_buf, size_t i_buf, vlc
+     if (!p_buf || i_buf == 0)
+         return;
+ 
+-    bool b_annexb = (i_buf >= 4 && p_buf[0] == 0 && p_buf[1] == 0 &&
+-                     (p_buf[2] == 1 || (p_buf[2] == 0 && p_buf[3] == 1)));
++    bool b_annexb = is_annexb_nal(p_buf, i_buf);
+ 
+     if (b_annexb)
+     {
+@@ -570,46 +600,58 @@ static void FeedExtraData(decoder_t *p_dec, const uint8_t *extra, size_t extra_s
+     if (!extra || extra_sz == 0)
+         return;
+ 
+-    size_t cur = 0;
+-    while (cur + 7 <= extra_sz)
++    size_t off = 0;
++    if (extra_sz >= 7 && extra[0] == 1) // AVCDecoderConfigurationRecord
+     {
+-        const uint8_t *p = extra + cur;
+-        size_t rem = extra_sz - cur;
+-
+-        if (p[0] == 1) // AVCDecoderConfigurationRecord or MVCDecoderConfigurationRecord
++        off = 5;
++        if (off < extra_sz)
+         {
+-            size_t off = 5;
+-            if (off < rem)
++            int num_sps = extra[off++] & 0x1f;
++            for (int i = 0; i < num_sps && off + 2 <= extra_sz; i++)
+             {
+-                int num_sps = p[off++] & 0x1f;
+-                for (int i = 0; i < num_sps && off + 2 <= rem; i++)
+-                {
+-                    uint16_t len = ((uint16_t)p[off] << 8) | p[off+1];
+-                    off += 2;
+-                    if (off + len <= rem)
+-                        SendNalWithRetry(p_dec, p + off, len, VLC_TICK_INVALID);
+-                    off += len;
+-                }
++                uint16_t len = ((uint16_t)extra[off] << 8) | extra[off+1];
++                off += 2;
++                if (off + len <= extra_sz)
++                    SendNalWithRetry(p_dec, extra + off, len, VLC_TICK_INVALID);
++                off += len;
+             }
+-            if (off < rem)
++        }
++        if (off < extra_sz)
++        {
++            int num_pps = extra[off++];
++            for (int i = 0; i < num_pps && off + 2 <= extra_sz; i++)
+             {
+-                int num_pps = p[off++];
+-                for (int i = 0; i < num_pps && off + 2 <= rem; i++)
++                uint16_t len = ((uint16_t)extra[off] << 8) | extra[off+1];
++                off += 2;
++                if (off + len <= extra_sz)
++                    SendNalWithRetry(p_dec, extra + off, len, VLC_TICK_INVALID);
++                off += len;
++            }
++        }
++    }
++
++    // Scan for mvcC box in extradata to send Subset SPS (NAL 15)
++    while (off + 8 <= extra_sz)
++    {
++        if (extra[off] == 'm' && extra[off+1] == 'v' && extra[off+2] == 'c' && extra[off+3] == 'C')
++        {
++            off += 4;
++            if (off + 6 <= extra_sz)
++            {
++                off += 5; // move to numOfSequenceParameterSetExt
++                int num_sps_ext = extra[off++] & 0x3f;
++                for (int i = 0; i < num_sps_ext && off + 2 <= extra_sz; i++)
+                 {
+-                    uint16_t len = ((uint16_t)p[off] << 8) | p[off+1];
++                    uint16_t len = ((uint16_t)extra[off] << 8) | extra[off+1];
+                     off += 2;
+-                    if (off + len <= rem)
+-                        SendNalWithRetry(p_dec, p + off, len, VLC_TICK_INVALID);
++                    if (off + len <= extra_sz)
++                        SendNalWithRetry(p_dec, extra + off, len, VLC_TICK_INVALID);
+                     off += len;
+                 }
+             }
+-            cur += off;
+-        }
+-        else
+-        {
+-            FeedBuffer(p_dec, p, rem, VLC_TICK_INVALID);
+             break;
+         }
++        off++;
+     }
+ }
+ 
+@@ -691,6 +733,8 @@ static int OpenDecoder(vlc_object_t *p_this)
+     int threads = var_InheritInteger(p_this, "vlc4mvc-threads");
+     if (threads > 0)
+         settings.n_threads = threads;
++    else
++        settings.n_threads = 0; // Auto-scale across cores
+ 
+     if (edge264mvc_open(&p_sys->decoder, &settings) != EDGE264MVC_OK)
+     {
+diff --git a/modules/demux/mkv/util.cpp b/modules/demux/mkv/util.cpp
+index 0ba845164d..0f37ffa5e6 100644
+--- a/modules/demux/mkv/util.cpp
++++ b/modules/demux/mkv/util.cpp
+@@ -616,17 +616,31 @@ void MkvTree( demux_t & demuxer, int i_level, const char *psz_format, ... )
+     va_end( args );
+ }
+ 
++static inline bool is_annexb_nal(const uint8_t *p, size_t sz)
++{
++    if (sz >= 4 && p[0] == 0 && p[1] == 0 && p[2] == 1)
++    {
++        uint8_t nh = p[3];
++        uint8_t t = nh & 0x1f;
++        return ((nh & 0x80) == 0 && t >= 1 && t <= 31);
++    }
++    if (sz >= 5 && p[0] == 0 && p[1] == 0 && p[2] == 0 && p[3] == 1)
++    {
++        uint8_t nh = p[4];
++        uint8_t t = nh & 0x1f;
++        return ((nh & 0x80) == 0 && t >= 1 && t <= 31);
++    }
++    return false;
++}
++
+ block_t * MKV_Append_MVC_Addition( block_t *p_block, const uint8_t *p_add, size_t i_add )
+ {
+     if( !p_block || !p_add || i_add == 0 )
+         return p_block;
+ 
+     size_t old_sz = p_block->i_buffer;
+-    bool block_is_annexb = (old_sz >= 4 && p_block->p_buffer[0] == 0 && p_block->p_buffer[1] == 0 &&
+-                            (p_block->p_buffer[2] == 1 || (p_block->p_buffer[2] == 0 && p_block->p_buffer[3] == 1)));
+-
+-    bool add_is_annexb = (i_add >= 4 && p_add[0] == 0 && p_add[1] == 0 &&
+-                          (p_add[2] == 1 || (p_add[2] == 0 && p_add[3] == 1)));
++    bool block_is_annexb = is_annexb_nal(p_block->p_buffer, old_sz);
++    bool add_is_annexb = is_annexb_nal(p_add, i_add);
+ 
+     if( block_is_annexb == add_is_annexb )
+     {
+-- 
+2.43.0
+
