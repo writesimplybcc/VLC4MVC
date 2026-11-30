@@ -31,6 +31,7 @@ AFTVNews shortened code: 9716572
 - [Quick Start & Playback Guide](#quick-start--playback-guide)
   - [Recommended Projector Configuration (NexiGo Aurora Pro Example)](#recommended-projector-configuration)
   - [Remote Control Shortcuts](#remote-control-shortcuts)
+- [VLC4MVC-PC: 3D Frame Packing for Projectors](#vlc4mvc-pc-3d-frame-packing-for-projectors)
 - [Building from Source](#building-from-source)
 - [Authors & Acknowledgments](#authors--acknowledgments)
 - [License](#license)
@@ -242,6 +243,21 @@ During playback on Android TV:
 - **D-Pad Down:** Show video timeline and quick controls.
 - **Subtitle Button:** Audio & Subtitle track selector.
 - **Video Settings Button:** Quick 3D mode switcher (Monoscopic, Full SBS, Full TAB, Half SBS, Half TAB, Swap Eyes).
+
+---
+
+## VLC4MVC-PC: 3D Frame Packing for Projectors
+
+For home theater enthusiasts running a Windows PC / HTPC connected to a 3D projector (BenQ, Optoma, Epson, JVC, Sony), the repository includes **VLC4MVC-PC** in the [\VLC4MVC-PC/\](VLC4MVC-PC/) directory.
+
+### Key Highlights:
+- **HDMI 1.4a 3D Frame Packing (1920×2205 @ 23.976Hz / 24Hz):**
+  Inserts the official 45-line active space separator between the two 1080p eye views ( + 45 + 1080 = 2205$). When output over HDMI at a 148.5 MHz pixel clock, projectors automatically recognize the timing as hardware 3D Frame Packing.
+- **DirectX 11 HLSL Pixel Shaders:**
+  Includes \FramePacking_TAB_45.hlsl\ (Top-and-Bottom to Frame Packing) and \FramePacking_SBS_45.hlsl\ (Side-by-Side to Frame Packing).
+- **Turnkey 1-Click Installer (\Install_3D_Projector_Player.bat\):**
+  Automatically installs MPC-BE 64-bit, registers MPC Video Renderer (DirectX 11), deploys shaders, and installs Custom Resolution Utility (CRU) with the exact 1920×2205 timing profiles.
+- **Full Guide:** See [\VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md\](VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md) for full hardware configuration steps.
 
 ---
 

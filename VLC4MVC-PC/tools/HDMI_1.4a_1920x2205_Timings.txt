@@ -1,0 +1,57 @@
+================================================================================
+HDMI 1.4a 3D Frame Packing Timing Parameters (1920x2205 @ 23.976Hz / 24.000Hz)
+================================================================================
+
+Use these exact values when creating a custom display mode in CRU (Custom Resolution
+Utility) or the NVIDIA / AMD Control Panel.
+
+1. GENERAL PARAMETERS
+---------------------
+Aspect Ratio:             16:9
+Active Resolution:        1920 x 2205
+Target Refresh Rates:     23.976 Hz (Film standard) / 24.000 Hz
+
+2. HORIZONTAL TIMINGS
+---------------------
+Active Pixels:            1920
+Front Porch:              638 pixels
+Sync Width:               44 pixels
+Back Porch:               148 pixels
+Blanking:                 830 pixels
+Total Horizontal:         2750 pixels
+Sync Polarity:            Positive (+)
+
+3. VERTICAL TIMINGS
+---------------------
+Active Lines:             2205 lines (1080 Left + 45 Blanking Gap + 1080 Right)
+Front Porch:              4 lines
+Sync Width:               5 lines
+Back Porch:               36 lines
+Blanking:                 45 lines
+Total Vertical:           2250 lines
+Sync Polarity:            Positive (+)
+
+4. PIXEL CLOCK CALCULATION
+--------------------------
+For 24.000 Hz:
+  Pixel Clock = 2750 * 2250 * 24.000 = 148,500,000 Hz = 148.500 MHz
+
+For 23.976 Hz (24 / 1.001):
+  Pixel Clock = 2750 * 2250 * (24000 / 1001) = 148,351,648 Hz = 148.352 MHz
+
+================================================================================
+CRU (CUSTOM RESOLUTION UTILITY) SETUP INSTRUCTIONS:
+================================================================================
+1. Launch CRU.exe as Administrator.
+2. Under "Detailed resolutions", click "Add...".
+3. Change timing type to "Manual".
+4. Enter:
+     Active:      1920 x 2205
+     Front porch: 638 H / 4 V
+     Sync width:  44 H  / 5 V
+     Back porch:  148 H / 36 V
+5. Verify:
+     Total:       2750 H / 2250 V
+     Frequency:   23.976 Hz (or 24.000 Hz)
+     Pixel clock: 148.35 MHz / 148.50 MHz
+6. Click OK, then run "restart64.exe" to reload the graphics driver.

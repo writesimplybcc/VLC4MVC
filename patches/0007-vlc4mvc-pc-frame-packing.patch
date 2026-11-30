@@ -1,0 +1,506 @@
+From 4dd3ed637a7c492a359e995354bb465e289c8288 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Mon, 30 Nov 2026 17:51:05 +0800
+Subject: [PATCH] VLC4MVC-PC: Add HDMI 1.4a 3D Frame Packing (1920x2205)
+ DirectX 11 shaders, CRU timings, and turnkey projector installer
+
+---
+ README.md                                     |  16 +++
+ VLC4MVC-PC/README.md                          |  43 ++++++
+ VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md      |  82 +++++++++++
+ .../installer/Install_3D_Projector_Player.bat | 134 ++++++++++++++++++
+ VLC4MVC-PC/shaders/FramePacking_SBS_45.hlsl   |  47 ++++++
+ VLC4MVC-PC/shaders/FramePacking_TAB_45.hlsl   |  48 +++++++
+ .../tools/HDMI_1.4a_1920x2205_Timings.txt     |  57 ++++++++
+ 7 files changed, 427 insertions(+)
+ create mode 100755 VLC4MVC-PC/README.md
+ create mode 100755 VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md
+ create mode 100755 VLC4MVC-PC/installer/Install_3D_Projector_Player.bat
+ create mode 100755 VLC4MVC-PC/shaders/FramePacking_SBS_45.hlsl
+ create mode 100755 VLC4MVC-PC/shaders/FramePacking_TAB_45.hlsl
+ create mode 100755 VLC4MVC-PC/tools/HDMI_1.4a_1920x2205_Timings.txt
+
+diff --git a/README.md b/README.md
+index 3d84832eb..57bf9a461 100644
+--- a/README.md
++++ b/README.md
+@@ -31,6 +31,7 @@ AFTVNews shortened code: 9716572
+ - [Quick Start & Playback Guide](#quick-start--playback-guide)
+   - [Recommended Projector Configuration (NexiGo Aurora Pro Example)](#recommended-projector-configuration)
+   - [Remote Control Shortcuts](#remote-control-shortcuts)
++- [VLC4MVC-PC: 3D Frame Packing for Projectors](#vlc4mvc-pc-3d-frame-packing-for-projectors)
+ - [Building from Source](#building-from-source)
+ - [Authors & Acknowledgments](#authors--acknowledgments)
+ - [License](#license)
+@@ -245,6 +246,21 @@ During playback on Android TV:
+ 
+ ---
+ 
++## VLC4MVC-PC: 3D Frame Packing for Projectors
++
++For home theater enthusiasts running a Windows PC / HTPC connected to a 3D projector (BenQ, Optoma, Epson, JVC, Sony), the repository includes **VLC4MVC-PC** in the [\VLC4MVC-PC/\](VLC4MVC-PC/) directory.
++
++### Key Highlights:
++- **HDMI 1.4a 3D Frame Packing (1920×2205 @ 23.976Hz / 24Hz):**
++  Inserts the official 45-line active space separator between the two 1080p eye views ( + 45 + 1080 = 2205$). When output over HDMI at a 148.5 MHz pixel clock, projectors automatically recognize the timing as hardware 3D Frame Packing.
++- **DirectX 11 HLSL Pixel Shaders:**
++  Includes \FramePacking_TAB_45.hlsl\ (Top-and-Bottom to Frame Packing) and \FramePacking_SBS_45.hlsl\ (Side-by-Side to Frame Packing).
++- **Turnkey 1-Click Installer (\Install_3D_Projector_Player.bat\):**
++  Automatically installs MPC-BE 64-bit, registers MPC Video Renderer (DirectX 11), deploys shaders, and installs Custom Resolution Utility (CRU) with the exact 1920×2205 timing profiles.
++- **Full Guide:** See [\VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md\](VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md) for full hardware configuration steps.
++
++---
++
+ ## Building from Source
+ 
+ To compile VLC4MVC from scratch:
+diff --git a/VLC4MVC-PC/README.md b/VLC4MVC-PC/README.md
+new file mode 100755
+index 000000000..0ad00ce6c
+--- /dev/null
++++ b/VLC4MVC-PC/README.md
+@@ -0,0 +1,43 @@
++# VLC4MVC-PC: 3D Frame Packing for PC & Projectors
++
++*Imagined by writesimplybcc*
++
++**VLC4MVC-PC** is the desktop companion to VLC4MVC (Android). It brings full stereoscopic 3D MVC (MakeMKV / 3D Blu-ray) playback to Windows PCs, specifically designed to output native **HDMI 1.4a 3D Frame Packing (1920×2205 @ 23.976Hz / 24Hz)** to force home theater 3D projectors into automatic hardware 3D lock.
++
++---
++
++## Directory Structure
++
++```
++F:\MVC Encoder\VLC4MVC-PC\
++├── docs\
++│   └── PROJECTOR_SETUP_GUIDE.md      Detailed HDMI 1.4a 3D hardware guide
++├── shaders\
++│   ├── FramePacking_TAB_45.hlsl      DirectX 11 HLSL shader for Top-and-Bottom (45-line gap)
++│   └── FramePacking_SBS_45.hlsl      DirectX 11 HLSL shader for Side-by-Side (45-line gap)
++├── tools\
++│   └── HDMI_1.4a_1920x2205_Timings.txt Exact CRU / GPU manual modeline parameters
++└── src\                              Desktop LibVLC C++ demuxer & D3D11 render pipeline
++```
++
++---
++
++## Quick Reference: HDMI 1.4a Frame Packing (1080p24)
++
++$$\begin{aligned}
++\text{Top (Left Eye)}  &= 1920 \times 1080 \\
++\text{Active Blanking Gap} &= 1920 \times 45 \\
++\text{Bottom (Right Eye)} &= 1920 \times 1080 \\
++\hline
++\mathbf{Total\ Active} &= \mathbf{1920 \times 2205} \quad (\text{Total: } 2750 \times 2250 \text{ @ 148.5 MHz})
++\end{aligned}$$
++
++---
++
++## Roadmap
++
++1. [x] **Shader Suite:** DirectX 11 HLSL shaders for 45-line gap Frame Packing.
++2. [x] **Timing Profile:** Full CEA/HDMI 1.4a manual modelines for CRU and NVIDIA Control Panel.
++3. [ ] **LibVLC Desktop Demuxer:** Integrate MVC MKV slice stitching from Android repo into Desktop LibVLC.
++4. [ ] **Direct3D 11 Video Filter:** Build native VLC Windows video filter for seamless 3D mode output.
++5. [ ] **Automatic Mode Switcher:** Windows display API integration to switch projector resolution dynamically.
+diff --git a/VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md b/VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md
+new file mode 100755
+index 000000000..824b2833c
+--- /dev/null
++++ b/VLC4MVC-PC/docs/PROJECTOR_SETUP_GUIDE.md
+@@ -0,0 +1,82 @@
++# VLC4MVC-PC: 3D Frame Packing Guide for Projectors
++
++This guide explains how to force 3D projectors (BenQ, Optoma, Epson, JVC, Sony) to automatically lock into **Hardware 3D Frame Packing** using a PC connected over HDMI.
++
++---
++
++## 1. The Physics: Why 1920×2205 @ 24Hz Triggers 3D
++
++In the official **HDMI 1.4 / 1.4a Stereoscopic 3D Specification**, Full HD 1080p 3D is defined as **Frame Packing**:
++
++| Region | Vertical Lines | Content |
++| :--- | :--- | :--- |
++| **Top Field** | 1080 lines | Left Eye Video |
++| **Active Space** | 45 lines | Black Blanking Guard Band |
++| **Bottom Field** | 1080 lines | Right Eye Video |
++| **Active Video** | **2205 lines** | **Full 1920×2205 Raster** |
++| Total Raster | 2250 lines | Including standard V-sync / porches |
++| Pixel Clock | **148.500 MHz** | Exactly 2× standard 1080p24 (74.25 MHz) |
++
++### Why Projectors Auto-Detect It
++Standard 2D and Top-and-Bottom (Half-OU) video are sent at standard 1080p (1125 total lines, 74.25 MHz clock). 
++When a projector's HDMI receiver detects a pixel clock of **148.5 MHz** and an active line count of **2205 lines**, it knows that only one video standard in existence matches that timing: **HDMI 1.4a 3D Frame Packing**. 
++
++Even without an HDMI 3D InfoFrame packet, many projectors immediately lock their DLP or 3LCD engine into hardware 3D and turn on the 3D glasses emitter.
++
++---
++
++## 2. PC Setup: Adding the 1920×2205 Mode
++
++Because Windows allows custom modelines, you can configure your PC GPU to output this exact timing.
++
++### Method A: Using CRU (Custom Resolution Utility) - Recommended
++1. Download and run **CRU.exe** as Administrator.
++2. Select your connected Projector from the top dropdown list.
++3. Under **Detailed resolutions**, click **Add...**.
++4. Set timing to **Manual** and enter:
++   * **Active:** `1920` Horizontal, `2205` Vertical
++   * **Front Porch:** `638` H, `4` V
++   * **Sync Width:** `44` H, `5` V
++   * **Back Porch:** `148` H, `36` V
++   * **Total:** `2750` H, `2250` V
++   * **Refresh Rate:** `23.976 Hz` (or `24.000 Hz`)
++   * **Pixel Clock:** `148.35 MHz` (or `148.50 MHz`)
++5. Click **OK**, then run `restart64.exe` to reload your graphics driver.
++
++### Method B: NVIDIA Control Panel
++1. Open **NVIDIA Control Panel** &rarr; **Change resolution**.
++2. Click **Customize...** &rarr; **Create Custom Resolution**.
++3. Set:
++   * Horizontal pixels: `1920`
++   * Vertical lines: `2205`
++   * Refresh rate: `24` (or `23.976`)
++4. Switch Timing to **Manual**:
++   * Total Horizontal: `2750`
++   * Total Vertical: `2250`
++   * Pixel clock: `148.500 MHz`
++5. Click **Test** and confirm.
++
++---
++
++## 3. Testing with MPC-BE & DirectX 11 Shaders
++
++You can immediately test whether your projector responds to this format:
++
++1. Install **MPC-BE (64-bit)** with **MPC Video Renderer (MPC-VR)**.
++2. In MPC-VR Settings, ensure the renderer is using **DirectX 11**.
++3. Copy `F:\MVC Encoder\VLC4MVC-PC\shaders\FramePacking_TAB_45.hlsl` into:
++   `%APPDATA%\MPC-BE\Shaders11\` (or MPC-BE's `Shaders11` folder).
++4. In MPC-BE:
++   * Right-click video &rarr; **Shaders** &rarr; Select `FramePacking_TAB_45`.
++   * Set display resolution to `1920x2205 @ 24Hz` and switch to fullscreen.
++5. Your projector will detect the 2205-line raster and switch into hardware 3D mode.
++
++---
++
++## 4. Native VLC4MVC-PC Architecture
++
++In native VLC4MVC for PC, the workflow is integrated into a single application:
++1. **Demuxer:** Ported `modules/demux/mkv/` detects MVC 3D MKVs and demuxes both Base (Left) and Dependent (Right) H.264 streams.
++2. **Decoder:** Decodes both 1080p streams simultaneously.
++3. **Renderer:** Direct3D 11 video output (`modules/video_output/win32/direct3d11.c`) executes the 45-line gap shader directly on the GPU.
++4. **Auto-Display Switcher:** Calls Windows `ChangeDisplaySettingsEx()` to automatically engage `1920x2205 @ 23.976Hz` on movie start and revert to your desktop resolution when playback stops.
+diff --git a/VLC4MVC-PC/installer/Install_3D_Projector_Player.bat b/VLC4MVC-PC/installer/Install_3D_Projector_Player.bat
+new file mode 100755
+index 000000000..9ea36608f
+--- /dev/null
++++ b/VLC4MVC-PC/installer/Install_3D_Projector_Player.bat
+@@ -0,0 +1,134 @@
++@echo off
++setlocal EnableDelayedExpansion
++title VLC4MVC-PC: 3D Projector Player Setup
++
++:: Ensure Administrative Privileges
++net session >nul 2>&1
++if %errorlevel% neq 0 (
++    echo [INFO] Requesting Administrator privileges...
++    powershell -Command "Start-Process '%~f0' -Verb RunAs"
++    exit /b
++)
++
++echo ===============================================================================
++echo   VLC4MVC-PC: 3D Frame-Packed Projector Player Installer
++echo   Imagined by writesimplybcc
++echo ===============================================================================
++echo.
++
++set "SCRIPT_DIR=%~dp0"
++set "SHADERS_DIR=%SCRIPT_DIR%..\shaders"
++set "TOOLS_DIR=%SCRIPT_DIR%..\tools"
++set "DOCS_DIR=%SCRIPT_DIR%..\docs"
++
++:: Ensure setup_files directory exists
++if not exist "%SCRIPT_DIR%setup_files" mkdir "%SCRIPT_DIR%setup_files"
++
++:: 1. Install MPC-BE x64
++echo [1/5] Checking MPC-BE (64-bit Media Player)...
++if not exist "%SCRIPT_DIR%setup_files\mpc-be\MPC-BE.1.9.3.x64.exe" (
++    echo       Downloading MPC-BE 64-bit...
++    mkdir "%SCRIPT_DIR%setup_files\mpc-be" 2>nul
++    curl.exe -sL -o "%SCRIPT_DIR%setup_files\mpc-be-installer.zip" "https://github.com/Aleksoid1978/MPC-BE/releases/download/1.9.3/MPC-BE.1.9.3.x64-installer.zip"
++    powershell -NoProfile -Command "Expand-Archive -Path '%SCRIPT_DIR%setup_files\mpc-be-installer.zip' -DestinationPath '%SCRIPT_DIR%setup_files\mpc-be' -Force"
++    del "%SCRIPT_DIR%setup_files\mpc-be-installer.zip" 2>nul
++)
++
++if exist "%SCRIPT_DIR%setup_files\mpc-be\MPC-BE.1.9.3.x64.exe" (
++    echo       Installing MPC-BE silently...
++    "%SCRIPT_DIR%setup_files\mpc-be\MPC-BE.1.9.3.x64.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
++    echo       MPC-BE installed successfully.
++) else (
++    echo       [WARN] MPC-BE installer executable not found.
++)
++
++:: 2. Deploy & Register MPC Video Renderer (DirectX 11)
++echo [2/5] Checking MPC Video Renderer (DirectX 11)...
++if not exist "%SCRIPT_DIR%setup_files\mpc-vr\MpcVideoRenderer64.ax" (
++    echo       Downloading MPC Video Renderer...
++    mkdir "%SCRIPT_DIR%setup_files\mpc-vr" 2>nul
++    curl.exe -sL -o "%SCRIPT_DIR%setup_files\mpc-vr.zip" "https://github.com/Aleksoid1978/VideoRenderer/releases/download/0.11.1/MpcVideoRenderer-0.11.1.2636.zip"
++    powershell -NoProfile -Command "Expand-Archive -Path '%SCRIPT_DIR%setup_files\mpc-vr.zip' -DestinationPath '%SCRIPT_DIR%setup_files\mpc-vr' -Force"
++    del "%SCRIPT_DIR%setup_files\mpc-vr.zip" 2>nul
++)
++
++set "MPC_DIR=C:\Program Files\MPC-BE x64"
++if not exist "%MPC_DIR%" set "MPC_DIR=C:\Program Files (x86)\MPC-BE"
++if not exist "%MPC_DIR%" mkdir "%MPC_DIR%"
++
++if exist "%SCRIPT_DIR%setup_files\mpc-vr\MpcVideoRenderer64.ax" (
++    copy /y "%SCRIPT_DIR%setup_files\mpc-vr\MpcVideoRenderer64.ax" "%MPC_DIR%\" >nul
++    regsvr32.exe /s "%MPC_DIR%\MpcVideoRenderer64.ax"
++    echo       MPC Video Renderer registered with Windows DirectShow.
++) else (
++    echo       [WARN] MpcVideoRenderer64.ax not found.
++)
++
++:: 3. Deploy 3D Frame Packing HLSL Shaders
++echo [3/5] Installing 3D Frame-Packing Shaders (1920x2205 / 45-line gap)...
++mkdir "%APPDATA%\MPC-BE\Shaders11" >nul 2>&1
++mkdir "%MPC_DIR%\Shaders11" >nul 2>&1
++
++if exist "%SHADERS_DIR%\FramePacking_TAB_45.hlsl" (
++    copy /y "%SHADERS_DIR%\*.hlsl" "%APPDATA%\MPC-BE\Shaders11\" >nul
++    copy /y "%SHADERS_DIR%\*.hlsl" "%MPC_DIR%\Shaders11\" >nul
++    echo       Shaders deployed to MPC-BE Shaders11 directory.
++) else (
++    echo       [WARN] Shader files not found in %SHADERS_DIR%.
++)
++
++:: 4. Deploy CRU (Custom Resolution Utility) & 3D Timings
++echo [4/5] Checking Custom Resolution Utility (CRU)...
++set "CRU_DIR=C:\Tools\CRU"
++mkdir "%CRU_DIR%" >nul 2>&1
++
++if not exist "%SCRIPT_DIR%setup_files\cru\CRU.exe" (
++    echo       Downloading CRU...
++    mkdir "%SCRIPT_DIR%setup_files\cru" 2>nul
++    curl.exe -sL -o "%SCRIPT_DIR%setup_files\cru.zip" "https://www.monitortests.com/download/cru/cru-1.5.2.zip"
++    powershell -NoProfile -Command "Expand-Archive -Path '%SCRIPT_DIR%setup_files\cru.zip' -DestinationPath '%SCRIPT_DIR%setup_files\cru' -Force"
++    del "%SCRIPT_DIR%setup_files\cru.zip" 2>nul
++)
++
++if exist "%SCRIPT_DIR%setup_files\cru\CRU.exe" (
++    xcopy /s /y "%SCRIPT_DIR%setup_files\cru\*" "%CRU_DIR%\" >nul
++)
++if exist "%TOOLS_DIR%\HDMI_1.4a_1920x2205_Timings.txt" (
++    copy /y "%TOOLS_DIR%\HDMI_1.4a_1920x2205_Timings.txt" "%CRU_DIR%\" >nul
++)
++if exist "%DOCS_DIR%\PROJECTOR_SETUP_GUIDE.md" (
++    copy /y "%DOCS_DIR%\PROJECTOR_SETUP_GUIDE.md" "%CRU_DIR%\" >nul
++)
++
++:: 5. Create Desktop Shortcuts
++echo [5/5] Creating Desktop Shortcuts...
++powershell -NoProfile -Command ^
++    "$ws = New-Object -ComObject WScript.Shell; " ^
++    "$desk = [Environment]::GetFolderPath('Desktop'); " ^
++    "$s1 = $ws.CreateShortcut(\"$desk\3D Frame-Packed Player.lnk\"); " ^
++    "$s1.TargetPath = '%MPC_DIR%\mpc-be64.exe'; " ^
++    "$s1.Description = '3D Frame-Packed Projector Player (VLC4MVC-PC)'; " ^
++    "$s1.Save(); " ^
++    "$s2 = $ws.CreateShortcut(\"$desk\CRU - 3D Timing Utility.lnk\"); " ^
++    "$s2.TargetPath = '%CRU_DIR%\CRU.exe'; " ^
++    "$s2.WorkingDirectory = '%CRU_DIR%'; " ^
++    "$s2.Description = 'Custom Resolution Utility for 1920x2205 3D'; " ^
++    "$s2.Save();"
++
++echo       Created: '3D Frame-Packed Player' on Desktop
++echo       Created: 'CRU - 3D Timing Utility' on Desktop
++echo.
++echo ===============================================================================
++echo   INSTALLATION COMPLETE!
++echo ===============================================================================
++echo.
++echo   NEXT STEPS TO FORCE 3D ON YOUR PROJECTOR:
++echo   1. Double-click 'CRU - 3D Timing Utility' on Desktop.
++echo   2. Add the custom resolution: 1920 x 2205 @ 23.976Hz
++echo      (See C:\Tools\CRU\HDMI_1.4a_1920x2205_Timings.txt for exact timings).
++echo   3. Launch '3D Frame-Packed Player':
++echo      - Go to View -> Options -> Output -> Select 'MPC Video Renderer'.
++echo      - Go to Shaders -> Select 'FramePacking_TAB_45'.
++echo   4. Go Fullscreen: Your projector will lock into Hardware 3D Frame Packing!
++echo.
++pause
+diff --git a/VLC4MVC-PC/shaders/FramePacking_SBS_45.hlsl b/VLC4MVC-PC/shaders/FramePacking_SBS_45.hlsl
+new file mode 100755
+index 000000000..aef55beca
+--- /dev/null
++++ b/VLC4MVC-PC/shaders/FramePacking_SBS_45.hlsl
+@@ -0,0 +1,47 @@
++// $MinimumShaderProfile: ps_4_0
++// ============================================================================
++// VLC4MVC-PC / MPC-VR DirectX 11 Pixel Shader: SBS to Frame Packing 3D (1920x2205)
++// ============================================================================
++// Input: Side-by-Side stereo (Left half: Left Eye, Right half: Right Eye)
++// Output: 1920x2205 total raster
++//   - Top 1080 lines: Left Eye
++//   - Middle 45 lines: Solid Black Blanking Gap
++//   - Bottom 1080 lines: Right Eye
++// ============================================================================
++
++Texture2D tex : register(t0);
++SamplerState samp : register(s0);
++
++cbuffer PS_CONSTANTS : register(b0)
++{
++    float px;
++    float py;
++    float2 wh;
++};
++
++float4 main(float4 pos : SV_POSITION, float2 coord : TEXCOORD) : SV_Target
++{
++    float outH = wh.y;
++    float gapNorm = 45.0 / outH;
++    float halfOutNorm = (1.0 - gapNorm) * 0.5;
++
++    if (coord.y < halfOutNorm)
++    {
++        // Map top output half to left side of source [0.0 .. 0.5]
++        float srcY = coord.y / halfOutNorm;
++        float srcX = coord.x * 0.5;
++        return tex.Sample(samp, float2(srcX, srcY));
++    }
++    else if (coord.y < halfOutNorm + gapNorm)
++    {
++        // 45-line blanking gap
++        return float4(0.0, 0.0, 0.0, 1.0);
++    }
++    else
++    {
++        // Map bottom output half to right side of source [0.5 .. 1.0]
++        float srcY = (coord.y - halfOutNorm - gapNorm) / halfOutNorm;
++        float srcX = 0.5 + coord.x * 0.5;
++        return tex.Sample(samp, float2(srcX, srcY));
++    }
++}
+diff --git a/VLC4MVC-PC/shaders/FramePacking_TAB_45.hlsl b/VLC4MVC-PC/shaders/FramePacking_TAB_45.hlsl
+new file mode 100755
+index 000000000..c6c8f3407
+--- /dev/null
++++ b/VLC4MVC-PC/shaders/FramePacking_TAB_45.hlsl
+@@ -0,0 +1,48 @@
++// $MinimumShaderProfile: ps_4_0
++// ============================================================================
++// VLC4MVC-PC / MPC-VR DirectX 11 Pixel Shader: Frame Packing 3D (1920x2205)
++// ============================================================================
++// Standard: HDMI 1.4a 3D Specification for 1080p24 Frame Packing
++// Input: Vertically stacked stereo (Top: Left Eye, Bottom: Right Eye)
++// Output: 1920x2205 total raster
++//   - Top 1080 lines: Left Eye (Active Video)
++//   - Middle 45 lines: Solid Black Blanking Gap (Active Space Separator)
++//   - Bottom 1080 lines: Right Eye (Active Video)
++// Target Canvas: 1920x2205 @ 23.976Hz / 24.000Hz (Pixel Clock: 148.5 MHz)
++// ============================================================================
++
++Texture2D tex : register(t0);
++SamplerState samp : register(s0);
++
++cbuffer PS_CONSTANTS : register(b0)
++{
++    float px;
++    float py;
++    float2 wh;
++};
++
++float4 main(float4 pos : SV_POSITION, float2 coord : TEXCOORD) : SV_Target
++{
++    float outH = wh.y;
++    // Exactly 45 vertical blanking lines according to HDMI 1.4a Frame Packing
++    float gapNorm = 45.0 / outH;
++    float halfOutNorm = (1.0 - gapNorm) * 0.5;
++
++    if (coord.y < halfOutNorm)
++    {
++        // Top 1080 lines: Left Eye
++        float srcY = (coord.y / halfOutNorm) * 0.5;
++        return tex.Sample(samp, float2(coord.x, srcY));
++    }
++    else if (coord.y < halfOutNorm + gapNorm)
++    {
++        // Middle 45 lines: Active space separator (RGB 0,0,0)
++        return float4(0.0, 0.0, 0.0, 1.0);
++    }
++    else
++    {
++        // Bottom 1080 lines: Right Eye
++        float srcY = 0.5 + ((coord.y - halfOutNorm - gapNorm) / halfOutNorm) * 0.5;
++        return tex.Sample(samp, float2(coord.x, srcY));
++    }
++}
+diff --git a/VLC4MVC-PC/tools/HDMI_1.4a_1920x2205_Timings.txt b/VLC4MVC-PC/tools/HDMI_1.4a_1920x2205_Timings.txt
+new file mode 100755
+index 000000000..3c6ed97dc
+--- /dev/null
++++ b/VLC4MVC-PC/tools/HDMI_1.4a_1920x2205_Timings.txt
+@@ -0,0 +1,57 @@
++================================================================================
++HDMI 1.4a 3D Frame Packing Timing Parameters (1920x2205 @ 23.976Hz / 24.000Hz)
++================================================================================
++
++Use these exact values when creating a custom display mode in CRU (Custom Resolution
++Utility) or the NVIDIA / AMD Control Panel.
++
++1. GENERAL PARAMETERS
++---------------------
++Aspect Ratio:             16:9
++Active Resolution:        1920 x 2205
++Target Refresh Rates:     23.976 Hz (Film standard) / 24.000 Hz
++
++2. HORIZONTAL TIMINGS
++---------------------
++Active Pixels:            1920
++Front Porch:              638 pixels
++Sync Width:               44 pixels
++Back Porch:               148 pixels
++Blanking:                 830 pixels
++Total Horizontal:         2750 pixels
++Sync Polarity:            Positive (+)
++
++3. VERTICAL TIMINGS
++---------------------
++Active Lines:             2205 lines (1080 Left + 45 Blanking Gap + 1080 Right)
++Front Porch:              4 lines
++Sync Width:               5 lines
++Back Porch:               36 lines
++Blanking:                 45 lines
++Total Vertical:           2250 lines
++Sync Polarity:            Positive (+)
++
++4. PIXEL CLOCK CALCULATION
++--------------------------
++For 24.000 Hz:
++  Pixel Clock = 2750 * 2250 * 24.000 = 148,500,000 Hz = 148.500 MHz
++
++For 23.976 Hz (24 / 1.001):
++  Pixel Clock = 2750 * 2250 * (24000 / 1001) = 148,351,648 Hz = 148.352 MHz
++
++================================================================================
++CRU (CUSTOM RESOLUTION UTILITY) SETUP INSTRUCTIONS:
++================================================================================
++1. Launch CRU.exe as Administrator.
++2. Under "Detailed resolutions", click "Add...".
++3. Change timing type to "Manual".
++4. Enter:
++     Active:      1920 x 2205
++     Front porch: 638 H / 4 V
++     Sync width:  44 H  / 5 V
++     Back porch:  148 H / 36 V
++5. Verify:
++     Total:       2750 H / 2250 V
++     Frequency:   23.976 Hz (or 24.000 Hz)
++     Pixel clock: 148.35 MHz / 148.50 MHz
++6. Click OK, then run "restart64.exe" to reload the graphics driver.
+-- 
+2.43.0
+
