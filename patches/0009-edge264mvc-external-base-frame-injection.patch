@@ -1,0 +1,308 @@
+From fbbb6dda552e9c698cafe1c9ef12f91da7c39a03 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Wed, 2 Dec 2026 00:32:50 +0800
+Subject: [PATCH] Add external Base-View frame injection API for Hybrid NVDEC
+ MVC decoding
+
+---
+ edge264mvc.h              |  22 +++++++
+ src/edge264mvc.c          |  43 ++++++++++++-
+ src/edge264mvc_headers.c  | 127 ++++++++++++++++++++++++++++++++++++++
+ src/edge264mvc_internal.h |  13 ++++
+ 4 files changed, 204 insertions(+), 1 deletion(-)
+
+diff --git a/edge264mvc.h b/edge264mvc.h
+index 54bf477..5c7f653 100644
+--- a/edge264mvc.h
++++ b/edge264mvc.h
+@@ -243,6 +243,28 @@ EDGE264MVC_API void edge264mvc_flush(Edge264MvcDecoder *decoder);
+  * Returns the offset of the first 00 00 01 start code in buf[0..size), or size
+  * if there is none. Reads only inside the buffer.
+  */
++/**
++ * Injects an externally decoded Base View (View 0) 8-bit 4:2:0 frame (e.g. from
++ * Android hardware NVDEC / AMediaCodec) to be copied directly into View 0's DPB
++ * slot when the next Base View slice (NAL 1 or 5) is sent via edge264mvc_send_nal,
++ * bypassing CPU decoding of View 0 while preserving exact DPB/POC/MMCO state and
++ * inter-view reference pixels for View 1 (NAL 20).
++ *
++ * is_nv12: 1 if uv_or_u is interleaved NV12 CbCr (stride_c bytes/row),
++ *          0 if planar I420 (uv_or_u = Cb, v_plane = Cr, each stride_c bytes/row).
++ * Passing y == NULL clears any pending external base frame (reverts to CPU).
++ */
++EDGE264MVC_API void edge264mvc_set_external_base_frame(
++	Edge264MvcDecoder *decoder,
++	const uint8_t *y,
++	const uint8_t *uv_or_u,
++	const uint8_t *v_plane,
++	int width,
++	int height,
++	int stride_y,
++	int stride_c,
++	int is_nv12);
++
+ EDGE264MVC_API size_t edge264mvc_find_start_code(const uint8_t *buf, size_t size);
+ 
+ #ifdef __cplusplus
+diff --git a/src/edge264mvc.c b/src/edge264mvc.c
+index d5b4bbc..d1da976 100644
+--- a/src/edge264mvc.c
++++ b/src/edge264mvc.c
+@@ -100,6 +100,15 @@
+ 	#include <malloc.h>
+ 	#define aligned_malloc(alignment, size) _aligned_malloc(size, alignment)
+ 	#define aligned_free _aligned_free
++#elif defined(__ANDROID__)
++	#include <stdlib.h>
++	static inline void *android_aligned_alloc(size_t alignment, size_t size) {
++		void *ptr = NULL;
++		if (posix_memalign(&ptr, alignment, size) != 0) return NULL;
++		return ptr;
++	}
++	#define aligned_malloc android_aligned_alloc
++	#define aligned_free free
+ #else
+ 	#define aligned_malloc aligned_alloc
+ 	#define aligned_free free
+@@ -109,7 +118,7 @@
+ 
+ static void internal_alloc(void **samples, unsigned samples_size, void **mbs, unsigned mbs_size, void *alloc_arg) {
+ 	size_t size = (size_t)samples_size + mbs_size;
+-	#if defined(__linux__) && defined(MADV_HUGEPAGE)
++	#if defined(__linux__) && !defined(__ANDROID__) && defined(MADV_HUGEPAGE)
+ 		// reason: motion compensation reads up to 21 rows of a reference picture
+ 		// for each block, each row on another 4 KB page, across all the pictures
+ 		// being decoded at once, so the TLB misses cost a few percent. Ask for
+@@ -158,6 +167,7 @@ static Edge264MvcDecoder *alloc_decoder(int n_threads, Edge264MvcLogCb log_cb, v
+ 	dec->log_base_us = get_relative_time_us();
+ 	dec->currPic = dec->basePic = -1;
+ 	dec->held_task = -1;
++	dec->ext_base_pic = -1;
+ 	memset(dec->task_wait_pic, -1, sizeof(dec->task_wait_pic));
+ 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = dec->prevFrameId = -1;
+ 	memset(dec->get_frame_queue, -1, sizeof(dec->get_frame_queue));
+@@ -1845,3 +1855,34 @@ const int8_t cabac_context_init[4][1024][2] __attribute__((aligned(16))) = {{
+ 	{ -11,  91}, { -30, 127}, {  -5,  79}, { -11, 104}, { -11,  91}, { -30, 127},
+ 	{  -5,  79}, { -11, 104}, { -11,  91}, { -30, 127},
+ }};
++
++
++void edge264mvc_set_external_base_frame(
++	Edge264MvcDecoder *dec,
++	const uint8_t *y,
++	const uint8_t *uv_or_u,
++	const uint8_t *v_plane,
++	int width,
++	int height,
++	int stride_y,
++	int stride_c,
++	int is_nv12) {
++	if (!dec)
++		return;
++	if (!y || !uv_or_u || width <= 0 || height <= 0) {
++		dec->ext_base_has_yuv = 0;
++		dec->ext_base_y = NULL;
++		dec->ext_base_u = NULL;
++		dec->ext_base_v = NULL;
++		return;
++	}
++	dec->ext_base_y = y;
++	dec->ext_base_u = uv_or_u;
++	dec->ext_base_v = v_plane;
++	dec->ext_base_w = width;
++	dec->ext_base_h = height;
++	dec->ext_base_stride_y = stride_y;
++	dec->ext_base_stride_c = stride_c;
++	dec->ext_base_is_nv12 = is_nv12 ? 1 : 0;
++	dec->ext_base_has_yuv = 1;
++}
+diff --git a/src/edge264mvc_headers.c b/src/edge264mvc_headers.c
+index 843630d..5bf6cfb 100644
+--- a/src/edge264mvc_headers.c
++++ b/src/edge264mvc_headers.c
+@@ -1,3 +1,6 @@
++#if defined(__ARM_NEON) || defined(__aarch64__)
++#include <arm_neon.h>
++#endif
+ #include "edge264mvc_internal.h"
+ static noinline void known_mb_bound(Edge264MvcContext *ctx, int32_t mb_bound, int claimed);
+ static noinline int claim_after_older_slices(Edge264MvcContext *ctx);
+@@ -87,6 +90,8 @@ static void unset_currPic(Edge264MvcDecoder *dec) {
+ 	}
+ 	if (!non_base_view)
+ 		dec->basePic = dec->currPic;
++	if (dec->currPic == dec->ext_base_pic)
++		dec->ext_base_pic = -1;
+ 	dec->currPic = -1;
+ }
+ 
+@@ -388,6 +393,9 @@ static void clear_decoder(Edge264MvcDecoder *dec, int end_of_sequence) {
+ 	dec->output_frames = held;
+ 	dec->currPic = dec->basePic = -1;
+ 	dec->held_task = -1;
++	dec->ext_base_pic = -1;
++	dec->ext_base_has_yuv = 0;
++	dec->ext_base_mb_clean = 0;
+ 	memset(dec->task_wait_pic, -1, sizeof(dec->task_wait_pic));
+ 	dec->PrevRefFrameNum[0] = dec->PrevRefFrameNum[1] = -1;
+ 	memset(dec->get_frame_queue, -1, sizeof(dec->get_frame_queue));
+@@ -2563,6 +2571,93 @@ static int make_room(Edge264MvcDecoder *dec, int non_base_view) {
+  * This function matches slice_header() in 7.3.3, which it parses while updating
+  * the DPB and initialising slice data for further decoding.
+  */
++
++static void copy_external_base_yuv(Edge264MvcDecoder *dec, int slot) {
++	uint8_t *dstY = dec->samples_buffers[slot];
++	uint8_t *dstC = dec->samples_buffers[slot] + dec->plane_size_Y;
++	int d_stride_y = dec->out.stride_Y;
++	int d_stride_c = dec->out.stride_C;
++	int d_half_c = d_stride_c >> 1;
++	int coded_h_y = dec->sps.pic_height_in_mbs * 16;
++	int coded_h_c = coded_h_y >> 1;
++	int w_y = dec->ext_base_w;
++	int h_y = dec->ext_base_h;
++	if (w_y > d_stride_y) w_y = d_stride_y;
++	if (h_y > coded_h_y) h_y = coded_h_y;
++	int w_c = w_y >> 1;
++	int h_c = h_y >> 1;
++	int s_stride_y = dec->ext_base_stride_y;
++	int s_stride_c = dec->ext_base_stride_c;
++
++	// Copy Y plane
++	for (int y = 0; y < h_y; y++) {
++		memcpy(dstY + (size_t)y * d_stride_y, dec->ext_base_y + (size_t)y * s_stride_y, w_y);
++	}
++	// Edge-extend bottom padding rows (e.g. 1080 -> 1088) for inter-view MC safety
++	if (h_y > 0) {
++		const uint8_t *last_y = dstY + (size_t)(h_y - 1) * d_stride_y;
++		for (int y = h_y; y < coded_h_y; y++)
++			memcpy(dstY + (size_t)y * d_stride_y, last_y, w_y);
++	}
++
++	// Copy Cb & Cr planes into edge264mvc side-by-side row layout:
++	//   Cb row y at dstC + y * d_stride_c
++	//   Cr row y at dstC + y * d_stride_c + d_half_c
++	if (dec->ext_base_is_nv12) {
++		for (int y = 0; y < h_c; y++) {
++			const uint8_t *src_uv = dec->ext_base_u + (size_t)y * s_stride_c;
++			uint8_t *d_cb = dstC + (size_t)y * d_stride_c;
++			uint8_t *d_cr = d_cb + d_half_c;
++			int x = 0;
++#if defined(__ARM_NEON) || defined(__aarch64__)
++			for (; x + 16 <= w_c; x += 16) {
++				uint8x16x2_t uv = vld2q_u8(src_uv + x * 2);
++				vst1q_u8(d_cb + x, uv.val[0]);
++				vst1q_u8(d_cr + x, uv.val[1]);
++			}
++#endif
++			for (; x < w_c; x++) {
++				d_cb[x] = src_uv[x * 2];
++				d_cr[x] = src_uv[x * 2 + 1];
++			}
++		}
++	} else {
++		for (int y = 0; y < h_c; y++) {
++			uint8_t *d_cb = dstC + (size_t)y * d_stride_c;
++			uint8_t *d_cr = d_cb + d_half_c;
++			memcpy(d_cb, dec->ext_base_u + (size_t)y * s_stride_c, w_c);
++			memcpy(d_cr, dec->ext_base_v + (size_t)y * s_stride_c, w_c);
++		}
++	}
++	// Edge-extend chroma bottom padding rows (e.g. 540 -> 544)
++	if (h_c > 0) {
++		const uint8_t *last_c = dstC + (size_t)(h_c - 1) * d_stride_c;
++		for (int y = h_c; y < coded_h_c; y++)
++			memcpy(dstC + (size_t)y * d_stride_c, last_c, d_stride_c);
++	}
++
++	// Mark macroblocks as intra/unavailable with matching recovery flip bit
++	Edge264MvcMacroblock *m = dec->mb_buffers[slot];
++	int width = dec->sps.pic_width_in_mbs;
++	int total_rows = dec->sps.pic_height_in_mbs * (width + 1);
++	int8_t flip = dec->frame_flip_bits >> slot & 1;
++	if (!(dec->ext_base_mb_clean & ((FrameMask)1 << slot))) {
++		for (int row = 0; row < total_rows; row += width + 1) {
++			for (int x = row; x < row + width; x++) {
++				int8_t rb = m[x].recovery_bits;
++				m[x] = unavail_mb;
++				m[x].recovery_bits = (rb & ~1) | flip;
++			}
++		}
++		dec->ext_base_mb_clean |= ((FrameMask)1 << slot);
++	} else {
++		for (int row = 0; row < total_rows; row += width + 1) {
++			for (int x = row; x < row + width; x++)
++				m[x].recovery_bits = (m[x].recovery_bits & ~1) | flip;
++		}
++	}
++}
++
+ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264MvcDecoder *dec, Edge264MvcUnrefCb unref_cb, void *unref_arg)
+ {
+ 	static const char * const slice_type_names[5] = {"P", "B", "I", "SP", "SI"};
+@@ -3324,6 +3419,38 @@ int ADD_VARIANT(parse_slice_layer_without_partitioning)(Edge264MvcDecoder *dec,
+ 		#endif
+ 	}
+ 	
++	// Hybrid HW Base View injection: if Base View (view 0) was already decoded by hardware NVDEC,
++	// copy its YUV planes directly into dec->samples_buffers[dec->currPic] and mark the frame
++	// complete immediately without spawning any CPU decoding task!
++	if (!non_base_view && !t->field_pic_flag) {
++		if (dec->currPic == dec->ext_base_pic) {
++			// Subsequent slice (slice 1..N) of an already externally-injected Base View picture
++			if (unref_cb)
++				unref_cb(0, unref_arg);
++			return print_dec(dec, "  decode_NAL_result: %s\n", 0);
++		}
++		if (dec->ext_base_has_yuv && dec->ext_base_y != NULL &&
++		    sps->BitDepth_Y == 8 && sps->BitDepth_C == 8 && sps->ChromaArrayType == 1 &&
++		    dec->ext_base_w == dec->out.width_Y && dec->ext_base_h == dec->out.height_Y) {
++			if (dec->held_task >= 0)
++				release_held_task(dec, INT_MAX);
++			copy_external_base_yuv(dec, dec->currPic);
++			dec->remaining_mbs[dec->currPic] = 0;
++			if (dec->interlaced) {
++				dec->field_frames &= ~((FrameMask)1 << dec->currPic);
++				__atomic_store_n(&dec->next_deblock_addr[dec->currPic + FIELD_ID], INT_MAX, __ATOMIC_RELEASE);
++			}
++			__atomic_store_n(&dec->next_deblock_addr[dec->currPic], INT_MAX, __ATOMIC_RELEASE);
++			dec->ext_base_pic = dec->currPic;
++			dec->ext_base_has_yuv = 0;
++			if (unref_cb)
++				unref_cb(0, unref_arg);
++			return print_dec(dec, "  decode_NAL_result: %s\n", 0);
++		}
++	}
++	// Normal CPU decode path: slot's mb_buffers will be modified by worker threads
++	dec->ext_base_mb_clean &= ~((FrameMask)1 << dec->currPic);
++
+ 	// prepare the task, whose end the next NAL tells (held until then when
+ 	// single-threaded), and tell the previous slice of this picture where it ends
+ 	initialize_task(dec, sps, t);
+diff --git a/src/edge264mvc_internal.h b/src/edge264mvc_internal.h
+index 1558b52..310b895 100644
+--- a/src/edge264mvc_internal.h
++++ b/src/edge264mvc_internal.h
+@@ -789,6 +789,19 @@ struct Edge264MvcDecoder {
+ 	uint16_t log_pos; // next writing position in log_buf
+ 	uint8_t log_truncated; // the trace of the current NAL did not fit in log_buf
+ 	char log_buf[9416];
++
++	// External Base View (Hybrid HW NVDEC + SW MVC) injection state
++	int8_t ext_base_pic;         // slot index of current externally-injected base picture, or -1
++	int8_t ext_base_has_yuv;     // 1 when external base YUV is armed for the next Base slice
++	int8_t ext_base_is_nv12;     // 1 = NV12, 0 = I420
++	int32_t ext_base_w;
++	int32_t ext_base_h;
++	int32_t ext_base_stride_y;
++	int32_t ext_base_stride_c;
++	const uint8_t *ext_base_y;
++	const uint8_t *ext_base_u;
++	const uint8_t *ext_base_v;
++	FrameMask ext_base_mb_clean; // slots whose mb_buffers already hold unavail_mb
+ };
+ 
+ 
+-- 
+2.43.0
+

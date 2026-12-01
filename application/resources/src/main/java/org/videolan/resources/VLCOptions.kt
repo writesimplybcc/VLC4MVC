@@ -252,7 +252,7 @@ object VLCOptions {
             return options
         }
 
-    fun isAudioDigitalOutputEnabled(pref: SharedPreferences) = pref.getBoolean(KEY_AUDIO_DIGITAL_OUTPUT, false)
+    fun isAudioDigitalOutputEnabled(pref: SharedPreferences) = pref.getBoolean(KEY_AUDIO_DIGITAL_OUTPUT, true)
 
     fun setAudioDigitalOutputEnabled(pref: SharedPreferences, enabled: Boolean) {
         pref.putSingle(KEY_AUDIO_DIGITAL_OUTPUT, enabled)
