@@ -1,0 +1,143 @@
+From e82e8587be941293536251b3ce15325ae4b26f49 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Wed, 2 Dec 2026 17:01:46 +0800
+Subject: [PATCH] vlc4mvc: fix infinite-loop OOM crash in 3D subtitle
+ duplication + parallelize NVDEC queue
+
+---
+ modules/codec/vlc4mvc.c             | 19 ++++++++-----
+ src/video_output/vout_subpictures.c | 41 +++++++++++++++++++----------
+ 2 files changed, 39 insertions(+), 21 deletions(-)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index 98e1b3bcc2..bbeebc2fc9 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -90,9 +90,9 @@ typedef struct {
+     fn_AMediaFormat_getInt32 formatGetInt32;
+ } HwMediaNdkApi;
+ 
+-#define HW_FIFO_CAP      36
+-#define HW_FIFO_MAX_WAIT 26
+-#define HW_CACHE_CAP     48
++#define HW_FIFO_CAP      28
++#define HW_FIFO_MAX_WAIT 22
++#define HW_CACHE_CAP     32
+ 
+ typedef struct {
+     block_t   *p_block;
+@@ -1069,10 +1069,15 @@ static bool HwQueueAnnexB(decoder_t *p_dec, const uint8_t *data, size_t len, int
+ 
+     for (int attempt = 0; attempt < 40; attempt++)
+     {
+-        HwDrainOutputs(p_dec, 0);
+-        if (!p_sys->b_hw_active)
+-            return false;
+-        HwPumpFifo(p_dec, false);
++        /* Fast path on attempt 0: feed NVDEC immediately BEFORE pumping FIFO so
++         * NVDEC decodes the new Base frame in parallel with CPU View-1 work! */
++        if (attempt > 0)
++        {
++            HwDrainOutputs(p_dec, 0);
++            if (!p_sys->b_hw_active)
++                return false;
++            HwPumpFifo(p_dec, false);
++        }
+ 
+         ssize_t idx = p_sys->hw_api.dequeueInputBuffer(p_sys->hw_codec, (attempt == 0) ? 0 : 1000);
+         if (idx >= 0)
+diff --git a/src/video_output/vout_subpictures.c b/src/video_output/vout_subpictures.c
+index 5e7bc631f0..d1c064f4d5 100644
+--- a/src/video_output/vout_subpictures.c
++++ b/src/video_output/vout_subpictures.c
+@@ -1012,9 +1012,14 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+     int canvas_w = fmt_dst->i_visible_width;
+     int canvas_h = fmt_dst->i_visible_height;
+ 
++    bool is_sbs = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_SBS) ||
++                  (fmt_dst->multiview_mode == MULTIVIEW_2D && canvas_w > 1920 && canvas_h <= 1080);
++    bool is_tb  = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_TB) ||
++                  (fmt_dst->multiview_mode == MULTIVIEW_2D && canvas_h > 1080 && canvas_w <= 1920);
++
+     int sub_scale = var_InheritInteger(spu, "vlc4mvc-sub-scale");
+-    int view_w = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_SBS || canvas_w > 1920) ? (canvas_w / 2) : canvas_w;
+-    int view_h = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_TB || canvas_h > 1080) ? (canvas_h / 2) : canvas_h;
++    int view_w = is_sbs ? (canvas_w / 2) : canvas_w;
++    int view_h = is_tb  ? (canvas_h / 2) : canvas_h;
+ 
+     // Re-center horizontally if bitmap subtitles were scaled
+     if (sub_scale > 20 && sub_scale < 300 && sub_scale != 100)
+@@ -1031,8 +1036,6 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+     // CIH 2.39:1 active picture clamp
+     if (screen_ar == 1)
+     {
+-        int view_w = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_SBS || canvas_w > 1920) ? (canvas_w / 2) : canvas_w;
+-        int view_h = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_TB || canvas_h > 1080) ? (canvas_h / 2) : canvas_h;
+         int active_h = (int)((double)view_w / 2.39);
+         int bar_h = (view_h - active_h) / 2;
+ 
+@@ -1052,12 +1055,17 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+     }
+ 
+     // 3D stereoscopic subtitle duplication (Left eye / Right eye parallax)
+-    if (fmt_dst->multiview_mode == MULTIVIEW_STEREO_SBS || canvas_w > 1920)
++    // CRITICAL: collect copies in a separate list before appending so we never
++    // iterate over newly appended copies (which caused an infinite-loop OOM crash!).
++    if (is_sbs)
+     {
+         int eye_w = canvas_w / 2;
+         subpicture_region_t *orig_head = output->p_region;
+-        subpicture_region_t **tail_ptr = &output->p_region;
+-        while (*tail_ptr) tail_ptr = &(*tail_ptr)->p_next;
++        subpicture_region_t **orig_tail = &output->p_region;
++        while (*orig_tail) orig_tail = &(*orig_tail)->p_next;
++
++        subpicture_region_t *copy_head = NULL;
++        subpicture_region_t **copy_tail = &copy_head;
+ 
+         for (subpicture_region_t *r = orig_head; r != NULL; r = r->p_next)
+         {
+@@ -1069,17 +1077,21 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+             {
+                 copy->i_x = r->i_x + eye_w + 2 * parallax;
+                 copy->p_next = NULL;
+-                *tail_ptr = copy;
+-                tail_ptr = &copy->p_next;
++                *copy_tail = copy;
++                copy_tail = &copy->p_next;
+             }
+         }
++        *orig_tail = copy_head;
+     }
+-    else if (fmt_dst->multiview_mode == MULTIVIEW_STEREO_TB || canvas_h > 1080)
++    else if (is_tb)
+     {
+         int eye_h = canvas_h / 2;
+         subpicture_region_t *orig_head = output->p_region;
+-        subpicture_region_t **tail_ptr = &output->p_region;
+-        while (*tail_ptr) tail_ptr = &(*tail_ptr)->p_next;
++        subpicture_region_t **orig_tail = &output->p_region;
++        while (*orig_tail) orig_tail = &(*orig_tail)->p_next;
++
++        subpicture_region_t *copy_head = NULL;
++        subpicture_region_t **copy_tail = &copy_head;
+ 
+         for (subpicture_region_t *r = orig_head; r != NULL; r = r->p_next)
+         {
+@@ -1091,10 +1103,11 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+                 copy->i_x = r->i_x + 2 * parallax;
+                 copy->i_y = r->i_y + eye_h;
+                 copy->p_next = NULL;
+-                *tail_ptr = copy;
+-                tail_ptr = &copy->p_next;
++                *copy_tail = copy;
++                copy_tail = &copy->p_next;
+             }
+         }
++        *orig_tail = copy_head;
+     }
+ }
+ 
+-- 
+2.43.0
+
