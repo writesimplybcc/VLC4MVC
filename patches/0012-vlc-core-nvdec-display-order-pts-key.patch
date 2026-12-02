@@ -1,0 +1,63 @@
+From b415503c927130fb74b3af7eb3dffeab2a60e0bf Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Wed, 2 Dec 2026 14:57:41 +0800
+Subject: [PATCH] vlc4mvc: use display-order PTS as NVDEC hw_key to fix B-frame
+ scrambling
+
+---
+ modules/codec/vlc4mvc.c | 31 ++++++++++++++++++++++++++++---
+ 1 file changed, 28 insertions(+), 3 deletions(-)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index 8688d0c84d..98e1b3bcc2 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -1005,6 +1005,17 @@ static int HwFindCachedBase(const decoder_sys_t *p_sys, int64_t hw_key)
+     return -1;
+ }
+ 
++static bool HwIsKeyInFifo(const decoder_sys_t *p_sys, int64_t hw_key)
++{
++    for (int i = 0; i < p_sys->hw_fifo_count; i++)
++    {
++        int idx = (p_sys->hw_fifo_head + i) % HW_FIFO_CAP;
++        if (p_sys->hw_fifo[idx].has_base_vcl && p_sys->hw_fifo[idx].hw_key == hw_key)
++            return true;
++    }
++    return false;
++}
++
+ static void HwPumpFifo(decoder_t *p_dec, bool force_flush)
+ {
+     decoder_sys_t *p_sys = p_dec->p_sys;
+@@ -1348,10 +1359,24 @@ static int Decode(decoder_t *p_dec, block_t *p_block)
+ 
+         if (base_len > 0)
+         {
+-            hw_key = ++p_sys->hw_key_seq;
+-            if (!HwQueueAnnexB(p_dec, p_sys->hw_annexb_buf, base_len, hw_key, 0))
++            if (!has_base_vcl)
++            {
++                /* Inline SPS/PPS without a slice: mark CODEC_CONFIG so OMX does not push ts into reorder queue */
++                HwQueueAnnexB(p_dec, p_sys->hw_annexb_buf, base_len, 0, HW_AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
++            }
++            else if (p_block->i_pts > VLC_TICK_INVALID && !HwIsKeyInFifo(p_sys, (int64_t)p_block->i_pts))
++            {
++                /* MUST pass real display-order PTS: OMX.Nvidia.h264.decode sorts presentationTimeUs ascending! */
++                hw_key = (int64_t)p_block->i_pts;
++                if (!HwQueueAnnexB(p_dec, p_sys->hw_annexb_buf, base_len, hw_key, 0))
++                {
++                    has_base_vcl = false;
++                }
++            }
++            else
+             {
+-                // Failed to enqueue into NVDEC -> let this block decode on CPU
++                /* Missing or duplicate display-order PTS -> cannot safely keep OMX DPB & ts-sort in sync */
++                HwDisableWithFallback(p_dec, "missing or duplicate display-order PTS");
+                 has_base_vcl = false;
+             }
+         }
+-- 
+2.43.0
+
