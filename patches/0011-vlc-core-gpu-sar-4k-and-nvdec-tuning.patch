@@ -1,0 +1,210 @@
+From 5957117ef68d64c2d9f4de3a9bcb621438132129 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Wed, 2 Dec 2026 13:26:20 +0800
+Subject: [PATCH] vlc4mvc: invisible GPU SAR scaling for 4K Half-TAB/SBS +
+ NVDEC FIFO tuning
+
+---
+ modules/codec/vlc4mvc.c | 133 ++++++++++------------------------------
+ 1 file changed, 33 insertions(+), 100 deletions(-)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index 35e5dabdfd..8688d0c84d 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -90,9 +90,9 @@ typedef struct {
+     fn_AMediaFormat_getInt32 formatGetInt32;
+ } HwMediaNdkApi;
+ 
+-#define HW_FIFO_CAP      28
+-#define HW_FIFO_MAX_WAIT 20
+-#define HW_CACHE_CAP     40
++#define HW_FIFO_CAP      36
++#define HW_FIFO_MAX_WAIT 26
++#define HW_CACHE_CAP     48
+ 
+ typedef struct {
+     block_t   *p_block;
+@@ -273,17 +273,17 @@ static void OutputFrames(decoder_t *p_dec)
+                     sar_den = 1;
+                     mv_mode = MULTIVIEW_STEREO_TB;
+                     break;
+-                case 2: // Half-SBS (3840x2160 - 4K 3D TV / Projector)
++                case 2: // Half-SBS (4K 3D TV / Projector - 3840x1080 sar 1:2, GPU scales to 3840x2160)
+                     out_w = mvc_frame.width_Y * 2;
+-                    out_h = mvc_frame.height_Y * 2;
++                    out_h = mvc_frame.height_Y;
+                     sar_num = 1;
+-                    sar_den = 1;
++                    sar_den = 2;
+                     mv_mode = MULTIVIEW_STEREO_SBS;
+                     break;
+-                case 3: // Half-TAB (3840x2160 - 4K 3D TV / Projector)
+-                    out_w = mvc_frame.width_Y * 2;
++                case 3: // Half-TAB (4K 3D TV / Projector - 1920x2160 sar 2:1, GPU scales to 3840x2160)
++                    out_w = mvc_frame.width_Y;
+                     out_h = mvc_frame.height_Y * 2;
+-                    sar_num = 1;
++                    sar_num = 2;
+                     sar_den = 1;
+                     mv_mode = MULTIVIEW_STEREO_TB;
+                     break;
+@@ -365,13 +365,20 @@ static void OutputFrames(decoder_t *p_dec)
+                 int d_pitch = p_pic->p[p].i_pitch;
+                 uint8_t *dst = p_pic->p[p].p_pixels;
+                 const uint8_t *src = v_l->planes[p];
+-                for (int y = 0; y < h; y++)
+-                    memcpy(dst + y * d_pitch, src + y * s_stride, w);
++                if (s_stride == w && d_pitch == w)
++                {
++                    memcpy(dst, src, (size_t)w * (size_t)h);
++                }
++                else
++                {
++                    for (int y = 0; y < h; y++)
++                        memcpy(dst + y * d_pitch, src + y * s_stride, w);
++                }
+             }
+         }
+-        else if (p_sys->i_output_mode == 0)
++        else if (p_sys->i_output_mode == 0 || p_sys->i_output_mode == 2)
+         {
+-            // Full-SBS (3840x1080)
++            // Full-SBS (3840x1080) & 4K Half-SBS (3840x1080 sar 1:2 -> GPU scales to 3840x2160)
+             for (int p = 0; p < 3; p++)
+             {
+                 int h = (p == 0) ? mvc_frame.height_Y : mvc_frame.height_C;
+@@ -388,27 +395,9 @@ static void OutputFrames(decoder_t *p_dec)
+                 }
+             }
+         }
+-        else if (p_sys->i_output_mode == 1)
+-        {
+-            // Full-TAB (1920x2160)
+-            for (int p = 0; p < 3; p++)
+-            {
+-                int h = (p == 0) ? mvc_frame.height_Y : mvc_frame.height_C;
+-                int w = (p == 0) ? mvc_frame.width_Y : mvc_frame.width_C;
+-                int s_stride = (p == 0) ? mvc_frame.stride_Y : mvc_frame.stride_C;
+-                int d_pitch = p_pic->p[p].i_pitch;
+-                uint8_t *dst = p_pic->p[p].p_pixels;
+-                const uint8_t *src_l = v_l->planes[p];
+-                const uint8_t *src_r = v_r->planes[p];
+-                for (int y = 0; y < h; y++)
+-                    memcpy(dst + y * d_pitch, src_l + y * s_stride, w);
+-                for (int y = 0; y < h; y++)
+-                    memcpy(dst + (h + y) * d_pitch, src_r + y * s_stride, w);
+-            }
+-        }
+-        else if (p_sys->i_output_mode == 2)
++        else if (p_sys->i_output_mode == 1 || p_sys->i_output_mode == 3)
+         {
+-            // 4K Half-SBS (3840x2160 container)
++            // Full-TAB (1920x2160) & 4K Half-TAB (1920x2160 sar 2:1 -> GPU scales to 3840x2160)
+             for (int p = 0; p < 3; p++)
+             {
+                 int h = (p == 0) ? mvc_frame.height_Y : mvc_frame.height_C;
+@@ -418,74 +407,18 @@ static void OutputFrames(decoder_t *p_dec)
+                 uint8_t *dst = p_pic->p[p].p_pixels;
+                 const uint8_t *src_l = v_l->planes[p];
+                 const uint8_t *src_r = v_r->planes[p];
+-                for (int y = 0; y < h; y++)
++                if (s_stride == w && d_pitch == w)
+                 {
+-                    uint8_t *row_dst0 = dst + (y * 2) * d_pitch;
+-                    uint8_t *row_dst1 = dst + (y * 2 + 1) * d_pitch;
+-                    const uint8_t *sl = src_l + y * s_stride;
+-                    const uint8_t *sr = src_r + y * s_stride;
+-
+-                    memcpy(row_dst0, sl, w);
+-                    memcpy(row_dst0 + w, sr, w);
+-                    memcpy(row_dst1, sl, w);
+-                    memcpy(row_dst1 + w, sr, w);
++                    size_t plane_bytes = (size_t)w * (size_t)h;
++                    memcpy(dst, src_l, plane_bytes);
++                    memcpy(dst + plane_bytes, src_r, plane_bytes);
+                 }
+-            }
+-        }
+-        else if (p_sys->i_output_mode == 3)
+-        {
+-            // 4K Half-TAB (3840x2160 container)
+-            for (int p = 0; p < 3; p++)
+-            {
+-                int h = (p == 0) ? mvc_frame.height_Y : mvc_frame.height_C;
+-                int w = (p == 0) ? mvc_frame.width_Y : mvc_frame.width_C;
+-                int s_stride = (p == 0) ? mvc_frame.stride_Y : mvc_frame.stride_C;
+-                int d_pitch = p_pic->p[p].i_pitch;
+-                uint8_t *dst = p_pic->p[p].p_pixels;
+-                const uint8_t *src_l = v_l->planes[p];
+-                const uint8_t *src_r = v_r->planes[p];
+-                for (int y = 0; y < h; y++)
++                else
+                 {
+-                    uint8_t *row_top = dst + y * d_pitch;
+-                    uint8_t *row_bot = dst + (h + y) * d_pitch;
+-                    const uint8_t *sl = src_l + y * s_stride;
+-                    const uint8_t *sr = src_r + y * s_stride;
+-
+-#if defined(__ARM_NEON) || defined(__aarch64__)
+-                    int x = 0;
+-                    for (; x + 16 <= w; x += 16)
+-                    {
+-                        uint8x16_t vl = vld1q_u8(sl + x);
+-                        uint8x16x2_t dupl = vzipq_u8(vl, vl);
+-                        vst1q_u8(row_top + x * 2, dupl.val[0]);
+-                        vst1q_u8(row_top + x * 2 + 16, dupl.val[1]);
+-
+-                        uint8x16_t vr = vld1q_u8(sr + x);
+-                        uint8x16x2_t dupr = vzipq_u8(vr, vr);
+-                        vst1q_u8(row_bot + x * 2, dupr.val[0]);
+-                        vst1q_u8(row_bot + x * 2 + 16, dupr.val[1]);
+-                    }
+-                    for (; x < w; x++)
+-                    {
+-                        uint8_t pl = sl[x];
+-                        row_top[x * 2]     = pl;
+-                        row_top[x * 2 + 1] = pl;
+-                        uint8_t pr = sr[x];
+-                        row_bot[x * 2]     = pr;
+-                        row_bot[x * 2 + 1] = pr;
+-                    }
+-#else
+-                    for (int x = 0; x < w; x++)
+-                    {
+-                        uint8_t pl = sl[x];
+-                        row_top[x * 2]     = pl;
+-                        row_top[x * 2 + 1] = pl;
+-
+-                        uint8_t pr = sr[x];
+-                        row_bot[x * 2]     = pr;
+-                        row_bot[x * 2 + 1] = pr;
+-                    }
+-#endif
++                    for (int y = 0; y < h; y++)
++                        memcpy(dst + y * d_pitch, src_l + y * s_stride, w);
++                    for (int y = 0; y < h; y++)
++                        memcpy(dst + (h + y) * d_pitch, src_r + y * s_stride, w);
+                 }
+             }
+         }
+@@ -1123,14 +1056,14 @@ static bool HwQueueAnnexB(decoder_t *p_dec, const uint8_t *data, size_t len, int
+     if (!p_sys->b_hw_active || !p_sys->hw_codec)
+         return false;
+ 
+-    for (int attempt = 0; attempt < 25; attempt++)
++    for (int attempt = 0; attempt < 40; attempt++)
+     {
+         HwDrainOutputs(p_dec, 0);
+         if (!p_sys->b_hw_active)
+             return false;
+         HwPumpFifo(p_dec, false);
+ 
+-        ssize_t idx = p_sys->hw_api.dequeueInputBuffer(p_sys->hw_codec, 2000);
++        ssize_t idx = p_sys->hw_api.dequeueInputBuffer(p_sys->hw_codec, (attempt == 0) ? 0 : 1000);
+         if (idx >= 0)
+         {
+             size_t bsz = 0;
+-- 
+2.43.0
+
