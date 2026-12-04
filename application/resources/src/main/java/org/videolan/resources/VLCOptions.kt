@@ -252,6 +252,9 @@ object VLCOptions {
             return options
         }
 
+    @Volatile
+    var force2DNextMedia: Boolean = false
+
     fun isAudioDigitalOutputEnabled(pref: SharedPreferences) = pref.getBoolean(KEY_AUDIO_DIGITAL_OUTPUT, true)
 
     fun setAudioDigitalOutputEnabled(pref: SharedPreferences, enabled: Boolean) {
@@ -324,6 +327,12 @@ object VLCOptions {
         if (noVideo) media.addOption(":no-video")
         if (paused) media.addOption(":start-paused")
         if (!prefs.getBoolean(KEY_SUBTITLES_AUTOLOAD, true)) media.addOption(":sub-language=none")
+        if (force2DNextMedia) {
+            media.addOption(":vlc4mvc-output=6")
+        } else {
+            val vlc4mvcOutput = prefs.getString("vlc4mvc_output_mode", "0") ?: "0"
+            media.addOption(":vlc4mvc-output=$vlc4mvcOutput")
+        }
 
         if (hasRenderer) {
             media.addOption(":sout-chromecast-audio-passthrough=" + prefs.getBoolean(KEY_CASTING_PASSTHROUGH, true))

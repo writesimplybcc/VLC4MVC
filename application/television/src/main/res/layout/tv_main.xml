@@ -5,12 +5,12 @@
     android:id="@+id/tv_container"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@color/transparent">
+    android:background="#080B10">
     <fragment
-          android:name="org.videolan.television.ui.MainTvFragment"
-          android:id="@+id/browse_fragment"
-          android:layout_width="match_parent"
-          android:layout_height="match_parent" />
+        android:name="org.videolan.television.ui.ObsidianCinemaHomeFragment"
+        android:id="@+id/browse_fragment"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent" />
 
     <ProgressBar
         android:id="@+id/tv_main_progress"

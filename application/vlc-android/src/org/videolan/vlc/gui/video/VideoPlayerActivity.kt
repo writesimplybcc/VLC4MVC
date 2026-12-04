@@ -205,6 +205,8 @@ import org.videolan.vlc.gui.helpers.BitmapUtil
 import org.videolan.vlc.gui.helpers.KeycodeListener
 import org.videolan.vlc.gui.helpers.PlayerKeyListenerDelegate
 import org.videolan.vlc.gui.helpers.PlayerOptionsDelegate
+import org.videolan.vlc.gui.view.StereoUiController
+import org.videolan.resources.VLCOptions
 import org.videolan.vlc.gui.helpers.UiTools
 import org.videolan.vlc.gui.helpers.UiTools.addToPlaylist
 import org.videolan.vlc.gui.helpers.UiTools.showPinIfNeeded
@@ -321,6 +323,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
     val statsDelegate: VideoStatsDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoStatsDelegate(this, { overlayDelegate.showOverlayTimeout(OVERLAY_INFINITE) }, { overlayDelegate.showOverlay(true) }) }
     val delayDelegate: VideoDelayDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoDelayDelegate(this@VideoPlayerActivity) }
     val screenshotDelegate: VideoPlayerScreenshotDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoPlayerScreenshotDelegate(this@VideoPlayerActivity) }
+    lateinit var quickDockController: HorizontalQuickDockController
     val overlayDelegate: VideoPlayerOverlayDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoPlayerOverlayDelegate(this@VideoPlayerActivity) }
     val resizeDelegate: VideoPlayerResizeDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoPlayerResizeDelegate(this@VideoPlayerActivity) }
     val orientationDelegate: VideoPlayerOrientationDelegate by lazy(LazyThreadSafetyMode.NONE) { VideoPlayerOrientationDelegate(this@VideoPlayerActivity) }
@@ -558,6 +561,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
         overlayDelegate.playlistSearchText.editText?.addTextChangedListener(this)
 
         overlayDelegate.playerUiContainer = findViewById(R.id.player_ui_container)
+        quickDockController = HorizontalQuickDockController(this, findViewById(R.id.horizontal_quick_dock_container))
 
         val screenOrientationSetting = Integer.valueOf(settings.getString(SCREEN_ORIENTATION, "99" /*SCREEN ORIENTATION SENSOR*/)!!)
         val sensor = settings.getBoolean(LOCK_USE_SENSOR, true)
@@ -658,6 +662,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (::quickDockController.isInitialized && quickDockController.handleBack()) return
                 if (optionsDelegate?.isShowing() == true) {
                     optionsDelegate?.hide()
                 } else if (resizeDelegate.isShowing()) {
@@ -1026,6 +1031,8 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
             onCleared()
         }
         optionsDelegate = null
+        StereoUiController.force2DForNextPlayback = false
+        VLCOptions.force2DNextMedia = false
         overlayDelegate.onDestroy()
 
         // Dismiss the presentation when the activity is not visible.
@@ -1215,6 +1222,20 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
         }
         setResult(resultCode, resultIntent)
         finish()
+    }
+
+    fun stopPlaybackAndExit() {
+        if (::quickDockController.isInitialized) quickDockController.hideAll()
+        service?.stop()
+        exitOK()
+    }
+
+    private fun syncStereoUiFromCurrentStream() {
+        val isMvc = StereoUiController.isNativeMvcActive()
+        StereoUiController.onStreamDetected(this, isMvc)
+        if (::quickDockController.isInitialized && quickDockController.isShowing()) {
+            quickDockController.refreshState()
+        }
     }
 
     private fun exitOK() {
@@ -1601,7 +1622,11 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
     override fun onMediaPlayerEvent(event: MediaPlayer.Event) {
         service?.let { service ->
             when (event.type) {
-                MediaPlayer.Event.Playing -> onPlaying()
+                MediaPlayer.Event.Playing -> {
+                    onPlaying()
+                    syncStereoUiFromCurrentStream()
+                    overlayDelegate.updateChapterNotches()
+                }
                 MediaPlayer.Event.Paused -> overlayDelegate.updateOverlayPausePlay()
                 MediaPlayer.Event.Opening -> {
                     forcedTime = -1
@@ -1616,6 +1641,10 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
                         service.mediaplayer.updateVideoSurfaces()
                     if (menuIdx == -1)
                         handleVout(event.voutCount)
+                    if (event.voutCount > 0) {
+                        syncStereoUiFromCurrentStream()
+                        handler.postDelayed({ syncStereoUiFromCurrentStream() }, 250L)
+                    }
                 }
                 MediaPlayer.Event.ESAdded -> {
                     if (menuIdx == -1) {

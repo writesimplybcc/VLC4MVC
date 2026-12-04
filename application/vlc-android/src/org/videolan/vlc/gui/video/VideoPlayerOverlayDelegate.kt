@@ -446,6 +446,7 @@ class VideoPlayerOverlayDelegate (private val player: VideoPlayerActivity) {
             if (player.isInPictureInPictureMode) return
             initOverlay()
             if (!::hudBinding.isInitialized) return
+            updateChapterNotches()
             overlayTimeout = when {
                 service.playlistManager.videoStatsOn.value == true -> VideoPlayerActivity.OVERLAY_INFINITE
                 player.isTalkbackIsEnabled() -> VideoPlayerActivity.OVERLAY_INFINITE
@@ -502,6 +503,28 @@ class VideoPlayerOverlayDelegate (private val player: VideoPlayerActivity) {
         val sleepTime = Calendar.getInstance()
         sleepTime.timeInMillis = System.currentTimeMillis() + service.sleepTimerInterval
         PlaybackService.playerSleepTime.value = sleepTime
+    }
+
+    fun updateChapterNotches() {
+        if (!::hudBinding.isInitialized) return
+        val service = player.service ?: return
+        val length = service.length
+        val chapters = service.getChapters(-1)
+        val curIdx = service.chapterIdx
+        if (chapters != null && chapters.size > 1 && length > 0L) {
+            val fracs = FloatArray(chapters.size) { i ->
+                (chapters[i].timeOffset.toFloat() / length.toFloat()).coerceIn(0f, 1f)
+            }
+            hudBinding.playerOverlaySeekbar.setChapterMarkers(fracs, curIdx)
+            val safeIdx = curIdx.coerceIn(0, chapters.size - 1)
+            val chName = chapters[safeIdx].name?.takeIf { it.isNotBlank() } ?: "Chapter ${safeIdx + 1}"
+            val timeStr = org.videolan.medialibrary.Tools.millisToString(chapters[safeIdx].timeOffset)
+            hudBinding.playerChapterCallout.text = "CH ${safeIdx + 1} / ${chapters.size}  ·  $chName ($timeStr)"
+            hudBinding.playerChapterCallout.visibility = View.VISIBLE
+        } else {
+            hudBinding.playerOverlaySeekbar.setChapterMarkers(FloatArray(0), -1)
+            hudBinding.playerChapterCallout.visibility = View.GONE
+        }
     }
 
     fun updateOverlayPausePlay(skipAnim: Boolean = false) {

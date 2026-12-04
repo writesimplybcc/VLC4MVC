@@ -53,7 +53,7 @@ import org.videolan.vlc.util.Util
 @TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR1)
 class MainTvActivity : BaseTvActivity(), StoragePermissionsDelegate.CustomActionController, SchedulerCallback {
 
-    private lateinit var browseFragment: MainTvFragment
+    private lateinit var browseFragment: ObsidianCinemaHomeFragment
     private lateinit var progressBar: ProgressBar
     lateinit var scheduler: LifecycleAwareScheduler
 
@@ -77,7 +77,7 @@ class MainTvActivity : BaseTvActivity(), StoragePermissionsDelegate.CustomAction
         setContentView(R.layout.tv_main)
 
         val fragmentManager = supportFragmentManager
-        browseFragment = fragmentManager.findFragmentById(R.id.browse_fragment) as MainTvFragment
+        browseFragment = fragmentManager.findFragmentById(R.id.browse_fragment) as ObsidianCinemaHomeFragment
         progressBar = findViewById(R.id.tv_main_progress)
         lifecycleScope.launch {
             AutoUpdate.clean(this@MainTvActivity.application)

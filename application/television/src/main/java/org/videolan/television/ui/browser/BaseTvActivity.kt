@@ -31,6 +31,10 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.os.Bundle
 import android.view.KeyEvent
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import org.videolan.vlc.gui.view.StereoFrameLayout
 import androidx.fragment.app.FragmentActivity
 import com.google.android.material.snackbar.Snackbar
 import org.videolan.libvlc.Dialog
@@ -89,6 +93,36 @@ abstract class BaseTvActivity : FragmentActivity(), IDialogManager {
         settings = Settings.getInstance(this)
         registerLiveData()
         dialogsDelegate.observeDialogs(this, this)
+    }
+
+    override fun onPostCreate(savedInstanceState: Bundle?) {
+        super.onPostCreate(savedInstanceState)
+        installStereoWrapperIfNeeded()
+    }
+
+    private fun installStereoWrapperIfNeeded() {
+        val contentRoot = findViewById<ViewGroup>(android.R.id.content) ?: return
+        if (contentRoot.childCount == 0) return
+        if (contentRoot.getChildAt(0) is StereoFrameLayout) return
+        val children = ArrayList<View>(contentRoot.childCount)
+        val params = ArrayList<ViewGroup.LayoutParams>(contentRoot.childCount)
+        for (i in 0 until contentRoot.childCount) {
+            val child = contentRoot.getChildAt(i)
+            children.add(child)
+            params.add(child.layoutParams)
+        }
+        contentRoot.removeAllViews()
+        val stereoRoot = StereoFrameLayout(this).apply {
+            opaqueStereoBackground = true
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+        }
+        for (i in children.indices) {
+            stereoRoot.addView(children[i], params[i])
+        }
+        contentRoot.addView(stereoRoot)
     }
 
     override fun onStart() {

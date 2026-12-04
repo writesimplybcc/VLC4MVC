@@ -54,6 +54,10 @@ class PreferencesVideo : BasePreferenceFragment(), SharedPreferences.OnSharedPre
         if (sharedPreferences == null || key == null) return
         when (key) {
             KEY_PREFERRED_RESOLUTION, "vlc4mvc_output_mode", "vlc4mvc_swap_eyes" -> {
+                if (key == "vlc4mvc_output_mode") {
+                    val m = (sharedPreferences?.getString("vlc4mvc_output_mode", "0") ?: "0").toIntOrNull() ?: 0
+                    activity?.let { act -> org.videolan.vlc.gui.view.StereoUiController.updatePreferredOutputMode(act, m) }
+                }
                 launch {
                     VLCInstance.restart()
                     restartMediaPlayer()

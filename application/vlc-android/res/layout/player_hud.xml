@@ -238,6 +238,24 @@
                 vlc:time="@{progress.time}" />
 
 <!--           ⚠️ margin are set in code!!!-->
+        <TextView
+                android:id="@+id/player_chapter_callout"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginBottom="8dp"
+                android:background="@drawable/bg_chapter_callout"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="5dp"
+                android:paddingBottom="5dp"
+                android:textColor="#F8FAFC"
+                android:textSize="13sp"
+                android:textStyle="bold"
+                android:visibility="gone"
+                vlc:layout_constraintBottom_toTopOf="@+id/player_overlay_seekbar"
+                vlc:layout_constraintEnd_toEndOf="parent"
+                vlc:layout_constraintStart_toStartOf="parent" />
+
         <org.videolan.vlc.gui.view.AccessibleSeekBar
                 android:id="@+id/player_overlay_seekbar"
                 android:layout_width="0dp"
@@ -429,6 +447,28 @@
                     vlc:layout_constraintEnd_toStartOf="@+id/player_overlay_forward"
                     vlc:layout_constraintStart_toEndOf="@+id/player_overlay_rewind"
                     vlc:srcCompat="@drawable/ic_pause_player" />
+
+            <TextView
+                    android:id="@+id/player_overlay_stop"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginStart="16dp"
+                    android:background="@drawable/bg_player_stop_btn"
+                    android:clickable="true"
+                    android:contentDescription="@string/stop"
+                    android:focusable="true"
+                    android:onClick="@{(v) -> player.stopPlaybackAndExit()}"
+                    android:paddingStart="14dp"
+                    android:paddingEnd="14dp"
+                    android:paddingTop="7dp"
+                    android:paddingBottom="7dp"
+                    android:text="■  Stop"
+                    android:textColor="#FECACA"
+                    android:textSize="13sp"
+                    android:textStyle="bold"
+                    vlc:layout_constraintBottom_toBottomOf="@+id/player_overlay_play"
+                    vlc:layout_constraintStart_toEndOf="@+id/orientation_toggle"
+                    vlc:layout_constraintTop_toTopOf="@+id/player_overlay_play" />
 
             <ImageView
                     android:id="@+id/player_overlay_forward"

@@ -20,6 +20,12 @@
             android:layout_height="match_parent"
             android:fitsSystemWindows="false" />
 
+    <org.videolan.vlc.gui.view.StereoFrameLayout
+            android:id="@+id/player_stereo_overlay"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:fitsSystemWindows="false">
+
 
     <androidx.appcompat.widget.ViewStubCompat
             android:id="@+id/player_seek_stub"
@@ -237,4 +243,11 @@
             android:layout="@layout/player_screenshot" />
 
 
+
+        <FrameLayout
+                android:id="@+id/horizontal_quick_dock_container"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent"
+                android:visibility="gone" />
+    </org.videolan.vlc.gui.view.StereoFrameLayout>
 </FrameLayout>
