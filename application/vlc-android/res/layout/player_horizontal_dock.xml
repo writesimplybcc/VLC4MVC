@@ -11,7 +11,7 @@
         android:layout_width="460dp"
         android:layout_height="wrap_content"
         android:layout_gravity="bottom|center_horizontal"
-        android:layout_marginBottom="106dp"
+        android:layout_marginBottom="96dp"
         android:background="@drawable/bg_dock_popup"
         android:orientation="vertical"
         android:paddingStart="18dp"
@@ -284,14 +284,14 @@
     <LinearLayout
         android:id="@+id/quick_dock_bar"
         android:layout_width="match_parent"
-        android:layout_height="98dp"
+        android:layout_height="90dp"
         android:layout_gravity="bottom"
         android:background="@drawable/bg_dock_bar"
         android:orientation="vertical"
         android:paddingStart="32dp"
         android:paddingEnd="32dp"
-        android:paddingTop="8dp"
-        android:paddingBottom="10dp">
+        android:paddingTop="6dp"
+        android:paddingBottom="7dp">
 
         <!-- Row 1: Category Tabs + 3D UI Status -->
         <LinearLayout

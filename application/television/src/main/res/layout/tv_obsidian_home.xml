@@ -20,15 +20,15 @@
         android:layout_height="match_parent"
         android:background="@drawable/bg_obsidian_hero_vignette" />
 
-    <!-- Foreground layout -->
+    <!-- Foreground layout: 32dp side margins = 896dp usable width on 960x540dp Shield TV -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="match_parent"
         android:orientation="vertical"
-        android:paddingStart="44dp"
-        android:paddingEnd="44dp"
-        android:paddingTop="24dp"
-        android:paddingBottom="24dp">
+        android:paddingStart="32dp"
+        android:paddingEnd="32dp"
+        android:paddingTop="18dp"
+        android:paddingBottom="18dp">
 
         <!-- TOP FLOATING BAR -->
         <LinearLayout
@@ -45,25 +45,25 @@
                 android:gravity="center_vertical"
                 android:orientation="horizontal">
                 <View
-                    android:layout_width="10dp"
-                    android:layout_height="10dp"
+                    android:layout_width="8dp"
+                    android:layout_height="8dp"
                     android:background="@drawable/bg_obsidian_brand_dot" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="10dp"
+                    android:layout_marginStart="8dp"
                     android:text="VLC4MVC"
                     android:textColor="#F8FAFC"
-                    android:textSize="19sp"
+                    android:textSize="16sp"
                     android:textStyle="bold"
                     android:letterSpacing="0.12" />
                 <TextView
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:text="CINEMA"
                     android:textColor="#64748B"
-                    android:textSize="13sp"
+                    android:textSize="11sp"
                     android:letterSpacing="0.10" />
             </LinearLayout>
 
@@ -75,7 +75,7 @@
                 android:layout_height="wrap_content"
                 android:background="@drawable/bg_obsidian_nav_container"
                 android:orientation="horizontal"
-                android:padding="5dp">
+                android:padding="4dp">
 
                 <TextView
                     android:id="@+id/nav_library"
@@ -84,64 +84,64 @@
                     android:background="@drawable/bg_obsidian_nav_pill"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="8dp"
+                    android:paddingStart="15dp"
+                    android:paddingEnd="15dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
                     android:text="3D Library"
                     android:textColor="#E2E8F0"
-                    android:textSize="14sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/nav_network"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="3dp"
                     android:background="@drawable/bg_obsidian_nav_pill"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="8dp"
+                    android:paddingStart="15dp"
+                    android:paddingEnd="15dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
                     android:text="Network SMB"
                     android:textColor="#94A3B8"
-                    android:textSize="14sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/nav_history"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="3dp"
                     android:background="@drawable/bg_obsidian_nav_pill"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="8dp"
+                    android:paddingStart="15dp"
+                    android:paddingEnd="15dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
                     android:text="History"
                     android:textColor="#94A3B8"
-                    android:textSize="14sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/nav_settings"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="4dp"
+                    android:layout_marginStart="3dp"
                     android:background="@drawable/bg_obsidian_nav_pill"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="18dp"
-                    android:paddingEnd="18dp"
-                    android:paddingTop="8dp"
-                    android:paddingBottom="8dp"
+                    android:paddingStart="15dp"
+                    android:paddingEnd="15dp"
+                    android:paddingTop="6dp"
+                    android:paddingBottom="6dp"
                     android:text="Settings"
                     android:textColor="#94A3B8"
-                    android:textSize="14sp"
+                    android:textSize="12sp"
                     android:textStyle="bold" />
             </LinearLayout>
 
@@ -155,26 +155,26 @@
                 android:background="@drawable/bg_obsidian_3d_toggle_off"
                 android:clickable="true"
                 android:focusable="true"
-                android:paddingStart="18dp"
-                android:paddingEnd="18dp"
-                android:paddingTop="9dp"
-                android:paddingBottom="9dp"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="7dp"
+                android:paddingBottom="7dp"
                 android:text="3D UI: OFF"
                 android:textColor="#CBD5E1"
-                android:textSize="14sp"
+                android:textSize="12sp"
                 android:textStyle="bold" />
         </LinearLayout>
 
-        <!-- HERO SPOTLIGHT -->
+        <!-- HERO SPOTLIGHT (Matches mockup proportion ~58% vertical space) -->
         <LinearLayout
             android:id="@+id/hero_section"
-            android:layout_width="680dp"
+            android:layout_width="500dp"
             android:layout_height="0dp"
             android:layout_weight="1"
             android:gravity="center_vertical"
             android:orientation="vertical"
-            android:paddingTop="10dp"
-            android:paddingBottom="10dp">
+            android:paddingTop="6dp"
+            android:paddingBottom="6dp">
 
             <TextView
                 android:id="@+id/hero_eyebrow"
@@ -182,7 +182,7 @@
                 android:layout_height="wrap_content"
                 android:text="VLC4MVC · HYBRID NVDEC · AUDIO PASSTHROUGH"
                 android:textColor="#7DD3FC"
-                android:textSize="12sp"
+                android:textSize="10sp"
                 android:textStyle="bold"
                 android:letterSpacing="0.14" />
 
@@ -190,19 +190,19 @@
                 android:id="@+id/hero_title"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="8dp"
+                android:layout_marginTop="6dp"
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:text="VLC4MVC Home Cinema"
                 android:textColor="#FFFFFF"
-                android:textSize="36sp"
+                android:textSize="31sp"
                 android:textStyle="bold" />
 
             <LinearLayout
                 android:id="@+id/hero_badges"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -210,13 +210,13 @@
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:background="@drawable/bg_obsidian_badge_cyan"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
                     android:text="H.264 MVC 3D"
                     android:textColor="#7DD3FC"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -224,30 +224,30 @@
                     android:id="@+id/hero_badge_meta1"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_obsidian_badge_dark"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
                     android:text="READY"
                     android:textColor="#E2E8F0"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/hero_badge_meta2"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="8dp"
+                    android:layout_marginStart="6dp"
                     android:background="@drawable/bg_obsidian_badge_dark"
-                    android:paddingStart="10dp"
-                    android:paddingEnd="10dp"
-                    android:paddingTop="4dp"
-                    android:paddingBottom="4dp"
+                    android:paddingStart="8dp"
+                    android:paddingEnd="8dp"
+                    android:paddingTop="3dp"
+                    android:paddingBottom="3dp"
                     android:text=""
                     android:textColor="#CBD5E1"
-                    android:textSize="11sp"
+                    android:textSize="10sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
@@ -256,19 +256,19 @@
                 android:id="@+id/hero_subtitle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="10dp"
                 android:ellipsize="end"
                 android:maxLines="2"
                 android:text="Select a movie or SMB folder below to begin."
                 android:textColor="#CBD5E1"
-                android:textSize="14sp" />
+                android:textSize="12sp" />
 
-            <!-- Hero Action Buttons (Play in 3D + Play in 2D when MVC detected!) -->
+            <!-- Hero Action Buttons -->
             <LinearLayout
                 android:id="@+id/hero_actions"
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="18dp"
+                android:layout_marginTop="14dp"
                 android:orientation="horizontal">
 
                 <TextView
@@ -278,30 +278,30 @@
                     android:background="@drawable/bg_obsidian_btn_primary"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="24dp"
-                    android:paddingEnd="24dp"
-                    android:paddingTop="11dp"
-                    android:paddingBottom="11dp"
+                    android:paddingStart="20dp"
+                    android:paddingEnd="20dp"
+                    android:paddingTop="9dp"
+                    android:paddingBottom="9dp"
                     android:text="▶  Play in 3D"
                     android:textColor="#090D14"
-                    android:textSize="15sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <TextView
                     android:id="@+id/btn_play_2d"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
+                    android:layout_marginStart="10dp"
                     android:background="@drawable/bg_obsidian_btn_ghost"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:paddingTop="11dp"
-                    android:paddingBottom="11dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingTop="9dp"
+                    android:paddingBottom="9dp"
                     android:text="▶  Play in 2D"
                     android:textColor="#F1F5F9"
-                    android:textSize="15sp"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
 
@@ -309,23 +309,23 @@
                     android:id="@+id/btn_resume"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:layout_marginStart="12dp"
+                    android:layout_marginStart="10dp"
                     android:background="@drawable/bg_obsidian_btn_ghost"
                     android:clickable="true"
                     android:focusable="true"
-                    android:paddingStart="20dp"
-                    android:paddingEnd="20dp"
-                    android:paddingTop="11dp"
-                    android:paddingBottom="11dp"
+                    android:paddingStart="16dp"
+                    android:paddingEnd="16dp"
+                    android:paddingTop="9dp"
+                    android:paddingBottom="9dp"
                     android:text="Resume"
                     android:textColor="#F1F5F9"
-                    android:textSize="15sp"
+                    android:textSize="13sp"
                     android:textStyle="bold"
                     android:visibility="gone" />
             </LinearLayout>
         </LinearLayout>
 
-        <!-- BOTTOM HORIZONTAL SHELF -->
+        <!-- BOTTOM HORIZONTAL SHELF (Exact 6-cards-across mockup proportion!) -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
@@ -334,7 +334,7 @@
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginBottom="10dp"
+                android:layout_marginBottom="6dp"
                 android:gravity="bottom"
                 android:orientation="horizontal">
 
@@ -343,9 +343,9 @@
                     android:layout_width="0dp"
                     android:layout_height="wrap_content"
                     android:layout_weight="1"
-                    android:text="3D Library &amp; Favorites"
+                    android:text="3D Movies"
                     android:textColor="#F1F5F9"
-                    android:textSize="16sp"
+                    android:textSize="13sp"
                     android:textStyle="bold" />
 
                 <TextView
@@ -354,13 +354,13 @@
                     android:layout_height="wrap_content"
                     android:text="0 items"
                     android:textColor="#64748B"
-                    android:textSize="12sp" />
+                    android:textSize="10sp" />
             </LinearLayout>
 
             <androidx.recyclerview.widget.RecyclerView
                 android:id="@+id/shelf_recycler"
                 android:layout_width="match_parent"
-                android:layout_height="172dp"
+                android:layout_height="126dp"
                 android:clipChildren="false"
                 android:clipToPadding="false"
                 android:paddingTop="6dp"
