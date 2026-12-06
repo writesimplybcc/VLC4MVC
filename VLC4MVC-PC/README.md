@@ -1,43 +1,78 @@
-# VLC4MVC-PC: 3D Frame Packing for PC & Projectors
+# VLC4MVC-PC: Native Windows 3D MVC Cinema Player
 
 *Imagined by writesimplybcc*
 
-**VLC4MVC-PC** is the desktop companion to VLC4MVC (Android). It brings full stereoscopic 3D MVC (MakeMKV / 3D Blu-ray) playback to Windows PCs, specifically designed to output native **HDMI 1.4a 3D Frame Packing (1920×2205 @ 23.976Hz / 24Hz)** to force home theater 3D projectors into automatic hardware 3D lock.
+**VLC4MVC-PC** is the standalone Windows desktop companion to **VLC4MVC (Android TV)**. It pairs a native 64-bit Windows `edge264-mvc` LibVLC codec plugin (`plugins/codec/libvlc4mvc_plugin.dll`) with the exact same **Obsidian Cinema Wall** UI and **Full-App 3D Interface** (`TAB`, `SBS`, and native **HDMI 1.4a 1920×2205 Frame Packing** with a 45-line black active blanking gap) plus WASAPI Dolby Atmos / TrueHD / DTS-HD MA bitstream passthrough.
+
+---
+
+## Quick Launch
+
+- Double-click **`VLC4MVC-PC.vbs`** (silent windowless launch) or run **`VLC4MVC-PC.bat`**.
+- Drag-and-drop any 3D MVC `.mkv` / `.mp4` / `.m2ts` onto the window, or pass a file path via CLI / Emby External Player:
+  ```powershell
+  VLC4MVC-PC.bat "Z:\Movie\3D movies\Avatar- The Way of Water - BLU-RAY 3D (Atmos).mkv"
+  ```
+
+### Requirements
+- 64-bit Windows **VideoLAN VLC 3.0.x** installed in `C:\Program Files\VideoLAN\VLC`
+- **Python 3.12+** with **PySide6** (`pip install PySide6`)
+- *(Optional)* `C:\ffmpeg\bin\ffmpeg.exe` & `ffprobe.exe` for automatic movie thumbnails and Atmos/chapter metadata probing.
+
+---
+
+## Features
+
+1. **Obsidian Cinema Wall Home UI**
+   - Floating top pill navigation (`3D Library`, `Folders / NAS`, `History`, `Settings`) + one-click **`3D UI`** toggle button.
+   - Hero Spotlight with contextual **`▶ Play in 3D`** + **`▶ Play in 2D`** (when MVC 3D is detected) + **`Resume`** + chapter/audio badges.
+   - Responsive **6-cards-across** horizontal bottom movie shelf with background thumbnail & metadata caching.
+2. **Full-App Auto-Detect 3D UI State Machine**
+   - Launches in standard **2D UI** (`OFF`).
+   - Automatically enables **3D UI** (`TAB`, `SBS`, or `FP 1920×2205`) the instant an MVC 3D stream starts decoding (`VLC4MVC_ACTIVE=1`).
+   - Stays locked in **3D UI** when returning to the Home menu between 3D movies so your projector stays synced.
+   - Automatically reverts to **2D UI** whenever a 2D movie plays (or when toggled manually).
+3. **Playback Controls & Overlays**
+   - **`▲ Up`** — **Chapter-Notched Timeline HUD** (`ChapterSeekSlider` with vertical chapter notches, live `CH X / N` hover/callout pill, and dedicated **`■ Stop`** button alongside Pause and Prev/Next Chapter).
+   - **`▼ Down`** — **1/6-Height Horizontal Quick Dock** (`Audio`, `Subtitles`, `Chapters`, `3D & Display`, `⚙ More`, `■ Stop`, live `3D UI` toggle pill).
+   - **`⚙ More` (`M`)** — **Lower-Middle Quick Settings Popup** anchored directly on top of the 1/6 horizontal dock (`Subtitles`, `3D UI`, `TAB 4K`, `SBS 4K`, `FP 1920×2205`, `2D Only`, `Swap Eyes`, `Passthrough`, `Audio Sync ±50ms`, `■ Stop & Exit`).
+
+---
+
+## Keyboard & Remote Shortcuts
+
+| Key | Action |
+|---|---|
+| `▲ Up` | Toggle Chapter-Notched Timeline HUD |
+| `▼ Down` | Toggle 1/6-Height Horizontal Quick Dock |
+| `M` | Toggle Lower-Middle Quick Settings Popup (`⚙ More`) |
+| `Space` | Play / Pause |
+| `S` / `Media Stop` | **Stop** playback, save resume time, return to Cinema Wall |
+| `◀ Left` / `▶ Right` | Seek `-10s` / `+10s` (or browse cards on Home) |
+| `PageUp` / `PageDown` | Previous / Next Chapter |
+| `F` / `F11` / Double-Click | Toggle Fullscreen |
+| `3` | Toggle 3D UI manually (`OFF` ↔ `TAB` / `SBS` / `FP`) |
+| `Esc` | Close Popup → Hide Overlay → Exit Fullscreen → Stop |
 
 ---
 
 ## Directory Structure
 
-```
+```text
 F:\MVC Encoder\VLC4MVC-PC\
-├── docs\
-│   └── PROJECTOR_SETUP_GUIDE.md      Detailed HDMI 1.4a 3D hardware guide
-├── shaders\
-│   ├── FramePacking_TAB_45.hlsl      DirectX 11 HLSL shader for Top-and-Bottom (45-line gap)
-│   └── FramePacking_SBS_45.hlsl      DirectX 11 HLSL shader for Side-by-Side (45-line gap)
-├── tools\
-│   └── HDMI_1.4a_1920x2205_Timings.txt Exact CRU / GPU manual modeline parameters
-└── src\                              Desktop LibVLC C++ demuxer & D3D11 render pipeline
+├── VLC4MVC-PC.vbs                    Silent double-click Windows launcher
+├── VLC4MVC-PC.bat                    CLI / Emby External Player launcher
+├── plugins\codec\
+│   └── libvlc4mvc_plugin.dll         Native 64-bit Windows VLC 3.0.x edge264-mvc decoder (Modes 0..8 incl. 1920x2205 FP)
+├── src\
+│   ├── main.py                       VLC4MVCMainWindow, HWND video surface & auto-3D state machine
+│   ├── libvlc_backend.py             Zero-dependency ctypes LibVLC 3.0.x & WASAPI passthrough wrapper
+│   ├── library_manager.py            Library scanner, resume history & background FFprobe/thumbnail cache
+│   ├── stereo_ui.py                  StereoUiController & Native HiDPI/4K StereoViewport (TAB/SBS/FP)
+│   ├── obsidian_home.py              Obsidian Cinema Wall Home UI & Settings
+│   ├── playback_overlay.py           Frameless translucent 3D HUD, ChapterSeekSlider, 1/6 Dock & Lower-Middle Popup
+│   └── plugin\vlc4mvc_win.c          C source for native Windows libvlc4mvc_plugin.dll
+├── docs\PROJECTOR_SETUP_GUIDE.md     Detailed HDMI 1.4a 3D hardware guide
+├── shaders\                          DirectX 11 HLSL Frame Packing shaders
+└── tools\                            CEA/HDMI 1.4a 1920x2205 modelines
 ```
-
----
-
-## Quick Reference: HDMI 1.4a Frame Packing (1080p24)
-
-$$\begin{aligned}
-\text{Top (Left Eye)}  &= 1920 \times 1080 \\
-\text{Active Blanking Gap} &= 1920 \times 45 \\
-\text{Bottom (Right Eye)} &= 1920 \times 1080 \\
-\hline
-\mathbf{Total\ Active} &= \mathbf{1920 \times 2205} \quad (\text{Total: } 2750 \times 2250 \text{ @ 148.5 MHz})
-\end{aligned}$$
-
----
-
-## Roadmap
-
-1. [x] **Shader Suite:** DirectX 11 HLSL shaders for 45-line gap Frame Packing.
-2. [x] **Timing Profile:** Full CEA/HDMI 1.4a manual modelines for CRU and NVIDIA Control Panel.
-3. [ ] **LibVLC Desktop Demuxer:** Integrate MVC MKV slice stitching from Android repo into Desktop LibVLC.
-4. [ ] **Direct3D 11 Video Filter:** Build native VLC Windows video filter for seamless 3D mode output.
-5. [ ] **Automatic Mode Switcher:** Windows display API integration to switch projector resolution dynamically.
