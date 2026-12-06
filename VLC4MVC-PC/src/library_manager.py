@@ -251,6 +251,22 @@ class AppConfig:
         """Run fast ffprobe + single-frame thumbnail extraction (called on background worker)."""
         changed = False
         cached = dict(self.meta_cache.get(item.path, {}))
+        tpath = self.thumb_path_for(item.path)
+
+        if item.path.lower().endswith(".iso"):
+            if not cached.get("probed") or not os.path.isfile(tpath):
+                try:
+                    from bd3d_iso_probe import probe_bd3d_iso
+                    bd = probe_bd3d_iso(item.path, tpath, FFMPEG)
+                    if bd:
+                        cached.update(bd)
+                        self.meta_cache[item.path] = cached
+                        changed = True
+                except Exception:
+                    pass
+            if changed:
+                self.save_meta_cache()
+            return self.build_media_item(item.path)
 
         if not cached.get("probed") and os.path.isfile(FFPROBE):
             try:
