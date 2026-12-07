@@ -1268,15 +1268,36 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
             }
             return false
         }
-        if (isShowing || fov == 0f && keyCode == KeyEvent.KEYCODE_DPAD_DOWN && !overlayDelegate.playlistContainer.isVisible())
+        // When the 1/6 Horizontal Quick Dock or Quick Settings Popup is visible, NEVER hijack
+        // D-Pad keys for playback seeking — let Android focus move cleanly across dock buttons!
+        if (::quickDockController.isInitialized && quickDockController.isShowing()) {
+            if (keyCode == KeyEvent.KEYCODE_S || keyCode == KeyEvent.KEYCODE_MEDIA_STOP) {
+                stopPlaybackAndExit()
+                return true
+            }
+            return super.onKeyDown(keyCode, event)
+        }
+        if (isShowing)
             overlayDelegate.showOverlayTimeout(Settings.videoHudDelay * 1000)
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
-                touchDelegate.seekDelta(Settings.videoDoubleTapJumpDelay * 1000)
+                val mp = service?.mediaplayer
+                val chs = mp?.getChapters(mp.title.takeIf { it >= 0 } ?: -1)
+                if (chs != null && chs.size > 1) {
+                    next()
+                } else {
+                    touchDelegate.seekDelta(Settings.videoDoubleTapJumpDelay * 1000)
+                }
                 return true
             }
             KeyEvent.KEYCODE_MEDIA_REWIND -> {
-                touchDelegate.seekDelta(-Settings.videoDoubleTapJumpDelay * 1000)
+                val mp = service?.mediaplayer
+                val chs = mp?.getChapters(mp.title.takeIf { it >= 0 } ?: -1)
+                if (chs != null && chs.size > 1) {
+                    previous()
+                } else {
+                    touchDelegate.seekDelta(-Settings.videoDoubleTapJumpDelay * 1000)
+                }
                 return true
             }
             KeyEvent.KEYCODE_BUTTON_A -> {
@@ -1367,7 +1388,7 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
                     return true
                 } else if (!isShowing && !overlayDelegate.playlistContainer.isVisible()) {
                     if (fov == 0f)
-                        showAdvancedOptions()
+                        overlayDelegate.showOverlayTimeout(Settings.videoHudDelay * 1000)
                     else
                         service?.updateViewpoint(0f, -5f, 0f, 0f, false)
                     return true
@@ -1381,8 +1402,16 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
                 } else if (event.isCtrlPressed) {
                     volumeDown()
                     return true
-                } else if (!isShowing && fov != 0f) {
-                    service?.updateViewpoint(0f, 5f, 0f, 0f, false)
+                } else if (!isShowing && !overlayDelegate.playlistContainer.isVisible()) {
+                    if (fov == 0f) {
+                        if (Settings.showTvUi || AndroidDevices.isTv) {
+                            quickDockController.show(HorizontalQuickDockController.DockTab.AUDIO)
+                        } else {
+                            overlayDelegate.showOverlayTimeout(Settings.videoHudDelay * 1000)
+                        }
+                    } else {
+                        service?.updateViewpoint(0f, 5f, 0f, 0f, false)
+                    }
                     return true
                 }
             }
