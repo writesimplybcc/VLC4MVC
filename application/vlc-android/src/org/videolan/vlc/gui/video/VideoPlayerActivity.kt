@@ -1545,6 +1545,11 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
     override fun isReadyForDirectional() = false
 
     override fun showAdvancedOptions() {
+        if (Settings.showTvUi || AndroidDevices.isTv) {
+            overlayDelegate.hideOverlay(fromUser = false, forceTalkback = true)
+            quickDockController.showWithMorePopup()
+            return
+        }
         if (optionsDelegate == null) service?.let {
             optionsDelegate = PlayerOptionsDelegate(this, it)
             optionsDelegate!!.setBookmarkClickedListener {
@@ -1956,6 +1961,11 @@ open class VideoPlayerActivity : AppCompatActivity(), PlaybackService.Callback, 
     }
 
     open fun onAudioSubClick(anchor: View?) {
+        if (Settings.showTvUi || AndroidDevices.isTv) {
+            overlayDelegate.hideOverlay(false)
+            quickDockController.show(HorizontalQuickDockController.DockTab.AUDIO)
+            return
+        }
         overlayDelegate.showTracks()
         overlayDelegate.hideOverlay(false)
     }

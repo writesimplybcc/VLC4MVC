@@ -86,6 +86,13 @@ class HorizontalQuickDockController(
         }
     }
 
+    fun showWithMorePopup() {
+        show(DockTab.AUDIO)
+        if (quickPopup?.visibility != View.VISIBLE) {
+            toggleQuickSettingsPopup()
+        }
+    }
+
     fun hideAll() {
         quickPopup?.visibility = View.GONE
         hostContainer.visibility = View.GONE

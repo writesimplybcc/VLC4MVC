@@ -1,0 +1,241 @@
+<?xml version="1.0" encoding="utf-8"?>
+<org.videolan.vlc.gui.view.StereoFrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/obsidian_dialog_stereo_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="#E0070A10">
+
+    <LinearLayout
+        android:layout_width="500dp"
+        android:layout_height="wrap_content"
+        android:layout_gravity="center"
+        android:background="@drawable/bg_obsidian_dialog_box"
+        android:orientation="vertical"
+        android:padding="22dp">
+
+        <TextView
+            android:id="@+id/od_eyebrow"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="VLC4MVC · NETWORK"
+            android:textColor="#5ED3F3"
+            android:textSize="10sp"
+            android:textStyle="bold"
+            android:letterSpacing="0.08" />
+
+        <TextView
+            android:id="@+id/od_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:text="Connect"
+            android:textColor="#FFFFFF"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/od_message"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:textColor="#94A3B8"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
+
+        <!-- Protocol Selector (Server Mode) -->
+        <LinearLayout
+            android:id="@+id/od_protocol_row"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp"
+            android:orientation="horizontal"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/od_proto_smb"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="SMB"
+                android:textColor="#7DD3FC"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/od_proto_ftp"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="FTP"
+                android:textColor="#CBD5E1"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/od_proto_sftp"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:layout_marginEnd="6dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="SFTP"
+                android:textColor="#CBD5E1"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/od_proto_nfs"
+                android:layout_width="0dp"
+                android:layout_height="34dp"
+                android:layout_weight="1"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:text="NFS"
+                android:textColor="#CBD5E1"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <!-- Input Field 1 (Username OR Server Address) -->
+        <EditText
+            android:id="@+id/od_input1"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="12dp"
+            android:background="@drawable/bg_obsidian_input"
+            android:hint="Username"
+            android:imeOptions="actionNext"
+            android:inputType="textNoSuggestions"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+
+        <!-- Input Field 2 (Password OR Folder Path) -->
+        <EditText
+            android:id="@+id/od_input2"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_obsidian_input"
+            android:hint="Password"
+            android:imeOptions="actionNext"
+            android:inputType="textPassword"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+
+        <!-- Input Field 3 (Server Name) -->
+        <EditText
+            android:id="@+id/od_input3"
+            android:layout_width="match_parent"
+            android:layout_height="40dp"
+            android:layout_marginTop="10dp"
+            android:background="@drawable/bg_obsidian_input"
+            android:hint="Favorite Name (optional)"
+            android:imeOptions="actionDone"
+            android:inputType="textNoSuggestions"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:singleLine="true"
+            android:textColor="#FFFFFF"
+            android:textColorHint="#64748B"
+            android:textSize="12.5sp"
+            android:visibility="gone" />
+
+        <!-- Remember Credentials Checkbox -->
+        <CheckBox
+            android:id="@+id/od_checkbox"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="10dp"
+            android:buttonTint="#38BDF8"
+            android:checked="true"
+            android:text="Remember password"
+            android:textColor="#CBD5E1"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
+
+        <!-- Action Buttons Row -->
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="18dp"
+            android:gravity="end"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/od_btn_cancel"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="Cancel"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+
+            <TextView
+                android:id="@+id/od_btn_secondary"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:layout_marginEnd="10dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="96dp"
+                android:paddingStart="16dp"
+                android:paddingEnd="16dp"
+                android:text="Action 2"
+                android:textColor="#CBD5E1"
+                android:textSize="12sp"
+                android:textStyle="bold"
+                android:visibility="gone" />
+
+            <TextView
+                android:id="@+id/od_btn_primary"
+                android:layout_width="wrap_content"
+                android:layout_height="38dp"
+                android:background="@drawable/bg_obsidian_dialog_btn"
+                android:clickable="true"
+                android:focusable="true"
+                android:gravity="center"
+                android:minWidth="112dp"
+                android:paddingStart="18dp"
+                android:paddingEnd="18dp"
+                android:text="Connect"
+                android:textColor="#7DD3FC"
+                android:textSize="12sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+    </LinearLayout>
+</org.videolan.vlc.gui.view.StereoFrameLayout>

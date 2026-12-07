@@ -244,8 +244,15 @@ class ObsidianCinemaHomeFragment : Fragment() {
             }
             Tab.NETWORK -> {
                 shelfTitle.text = "Network SMB & Storage"
-                model.favoritesList.value?.let { items.addAll(it) }
-                model.browsers.value?.let { items.addAll(it) }
+                val seen = HashSet<String>()
+                model.favoritesList.value?.forEach { fav ->
+                    val k = if (fav is MediaWrapper) fav.uri.toString() else "fav_${fav.title}"
+                    if (seen.add(k)) items.add(fav)
+                }
+                model.browsers.value?.forEach { b ->
+                    val k = if (b is MediaWrapper) b.uri.toString() else "b_${b.id}_${b.title}"
+                    if (seen.add(k)) items.add(b)
+                }
             }
             Tab.HISTORY -> {
                 shelfTitle.text = "Recently Played"
@@ -365,9 +372,8 @@ class ObsidianCinemaHomeFragment : Fragment() {
     }
 
     fun showDetails(): Boolean {
-        val mw = focusedItem as? MediaWrapper ?: return false
-        val act = activity ?: return false
-        TvUtil.showMediaDetail(act, mw)
+        val item = focusedItem ?: return false
+        launchItem(item, force2D = false)
         return true
     }
 
