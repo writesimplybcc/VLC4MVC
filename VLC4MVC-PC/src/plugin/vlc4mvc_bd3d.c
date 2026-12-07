@@ -1503,6 +1503,9 @@ static void CleanupSys(demux_sys_t *s) {
 
 /* ── Open / Close Entry Points ─────────────────────────────────────────── */
 static int OpenCommon(demux_t *p_demux, bool is_access_demux) {
+    if (!var_InheritBool(p_demux, "vlc4mvc-bd3d-auto"))
+        return VLC_EGENERIC;
+
     demux_sys_t *s = (demux_sys_t *)calloc(1, sizeof(demux_sys_t));
     if (!s) return VLC_ENOMEM;
     s->last_pcr_us = -1;
@@ -1697,6 +1700,8 @@ vlc_module_begin()
     set_subcategory(SUBCAT_INPUT_ACCESS)
     set_capability("access_demux", 300)
     add_shortcut("bd3d", "bluray", "file")
+    add_bool("vlc4mvc-bd3d-auto", true, N_("Auto-Play 3D Blu-ray Main Feature"),
+             N_("Skip disc menus and jump straight into the main 3D MVC feature playlist"), false)
     add_integer("vlc4mvc-bd-playlist", -1, N_("3D Blu-ray Playlist Number"),
                 N_("Force a specific MPLS playlist number (-1 = auto main 3D feature)"), false)
     set_callbacks(OpenAccessDemux, Close)

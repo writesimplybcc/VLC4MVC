@@ -1,0 +1,142 @@
+diff --git a/src/libbluray/bluray.c b/src/libbluray/bluray.c
+index d52dadf..6d13927 100644
+--- a/src/libbluray/bluray.c
++++ b/src/libbluray/bluray.c
+@@ -4301,3 +4301,117 @@ void bd_free_bdjo(struct bdjo_data *obj)
+ {
+     bdjo_free(&obj);
+ }
++
++
++/* ── VLC4MVC 3D MVC dependent-view helpers ───────────────────────────────── */
++int bd_mvc_get_current_clip(BLURAY *bd, char *clip_id_out, size_t out_sz,
++                            uint32_t *in_45k, uint32_t *out_45k, uint32_t *cur_45k,
++                            int *base_view_r_flag)
++{
++    if (!bd || !clip_id_out || out_sz < 8)
++        return 0;
++    clip_id_out[0] = '\0';
++
++    bd_mutex_lock(&bd->mutex);
++    int found = 0;
++    if (bd->title && bd->title->pl && bd->st0.clip) {
++        const MPLS_PL *pl = bd->title->pl;
++        unsigned ref = bd->st0.clip->ref;
++        const MPLS_SUB *ss_sub = NULL;
++
++        for (unsigned i = 0; i < pl->ext_sub_count; i++) {
++            if (pl->ext_sub_path[i].type == mpls_sub_path_ss_video) {
++                ss_sub = &pl->ext_sub_path[i];
++                break;
++            }
++        }
++        if (!ss_sub) {
++            for (unsigned i = 0; i < pl->sub_count; i++) {
++                if (pl->sub_path[i].type == mpls_sub_path_ss_video) {
++                    ss_sub = &pl->sub_path[i];
++                    break;
++                }
++            }
++        }
++
++        if (ss_sub && ss_sub->sub_playitem_count > 0) {
++            const MPLS_SUB_PI *spi = NULL;
++            for (unsigned k = 0; k < ss_sub->sub_playitem_count; k++) {
++                if (ss_sub->sub_play_item[k].sync_play_item_id == ref) {
++                    spi = &ss_sub->sub_play_item[k];
++                    break;
++                }
++            }
++            if (!spi && ref < ss_sub->sub_playitem_count) {
++                spi = &ss_sub->sub_play_item[ref];
++            }
++            if (spi && spi->clip_count > 0 && spi->clip && spi->clip[0].clip_id[0]) {
++                snprintf(clip_id_out, out_sz, "%s", spi->clip[0].clip_id);
++                if (in_45k)  *in_45k  = spi->in_time;
++                if (out_45k) *out_45k = spi->out_time;
++                if (base_view_r_flag) *base_view_r_flag = pl->app_info.mvc_base_view_r_flag;
++
++                /* Estimate current clip 45kHz time from st0 position */
++                uint32_t est_45k = spi->in_time;
++                const NAV_CLIP *nc = bd->st0.clip;
++                uint64_t clip_pkt = bd->st0.clip_pos / 192ULL;
++                if (clip_pkt > nc->start_pkt && nc->end_pkt > nc->start_pkt) {
++                    double frac = (double)(clip_pkt - nc->start_pkt) / (double)(nc->end_pkt - nc->start_pkt);
++                    if (frac < 0.0) frac = 0.0;
++                    if (frac > 1.0) frac = 1.0;
++                    if (spi->out_time > spi->in_time)
++                        est_45k = spi->in_time + (uint32_t)(frac * (double)(spi->out_time - spi->in_time));
++                }
++                if (cur_45k) *cur_45k = est_45k;
++                found = 1;
++            }
++        }
++    }
++    bd_mutex_unlock(&bd->mutex);
++    return found;
++}
++
++void *bd_mvc_open_stream(BLURAY *bd, const char *clip_id, uint32_t target_45k)
++{
++    if (!bd || !bd->disc || !clip_id || !clip_id[0])
++        return NULL;
++
++    char m2ts_name[32];
++    char clpi_name[32];
++    snprintf(m2ts_name, sizeof(m2ts_name), "%s.m2ts", clip_id);
++    snprintf(clpi_name, sizeof(clpi_name), "%s.clpi", clip_id);
++
++    BD_FILE_H *fp = disc_open_stream(bd->disc, m2ts_name);
++    if (!fp)
++        return NULL;
++
++    if (target_45k > 0) {
++        const struct clpi_cl *cl = clpi_get(bd->disc, clpi_name);
++        if (cl) {
++            uint32_t spn = clpi_lookup_spn(cl, target_45k, 1, 0);
++            clpi_unref(&cl);
++            if (spn > 0) {
++                int64_t off = (int64_t)spn * 192LL;
++                if (file_seek(fp, off, SEEK_SET) < 0) {
++                    /* keep offset 0 */
++                }
++            }
++        }
++    }
++    return (void *)fp;
++}
++
++int64_t bd_mvc_read_stream(void *handle, uint8_t *buf, int64_t size)
++{
++    if (!handle || !buf || size <= 0)
++        return -1;
++    return file_read((BD_FILE_H *)handle, buf, size);
++}
++
++void bd_mvc_close_stream(void *handle)
++{
++    if (handle) {
++        BD_FILE_H *fp = (BD_FILE_H *)handle;
++        file_close(fp);
++    }
++}
+diff --git a/src/libbluray/bluray.h b/src/libbluray/bluray.h
+index 19c0f05..5d7c649 100644
+--- a/src/libbluray/bluray.h
++++ b/src/libbluray/bluray.h
+@@ -1282,6 +1282,15 @@ BD_PUBLIC struct bd_dir_s *bd_open_dir(BLURAY *bd, const char *dir);
+  */
+ BD_PUBLIC struct bd_file_s *bd_open_file_dec(BLURAY *bd, const char *path);
+ 
++
++/* VLC4MVC 3D MVC dependent-view clip stream helpers */
++int bd_mvc_get_current_clip(BLURAY *bd, char *clip_id_out, size_t out_sz,
++                            uint32_t *in_45k, uint32_t *out_45k, uint32_t *cur_45k,
++                            int *base_view_r_flag);
++void *bd_mvc_open_stream(BLURAY *bd, const char *clip_id, uint32_t target_45k);
++int64_t bd_mvc_read_stream(void *handle, uint8_t *buf, int64_t size);
++void bd_mvc_close_stream(void *handle);
++
+ #ifdef __cplusplus
+ }
+ #endif

@@ -72,6 +72,7 @@ class AppConfig:
             "swap_eyes": False,
             "passthrough": True,    # Default: ON
             "fullscreen_on_play": True,
+            "bd_iso_menu": True,    # Start decrypted 3D BD ISOs from Full Disc Menu (BD-J/HDMV)
             "resume": {},           # path -> ms
             "history": [],          # list of paths (most recent first)
         })
@@ -154,6 +155,15 @@ class AppConfig:
     @passthrough.setter
     def passthrough(self, val: bool):
         self.data["passthrough"] = bool(val)
+        self.save()
+
+    @property
+    def bd_iso_menu(self) -> bool:
+        return bool(self.data.get("bd_iso_menu", True))
+
+    @bd_iso_menu.setter
+    def bd_iso_menu(self, val: bool):
+        self.data["bd_iso_menu"] = bool(val)
         self.save()
 
     def record_playback(self, path: str, pos_ms: int, length_ms: int):

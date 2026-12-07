@@ -105,13 +105,29 @@ class LibVlcBackend:
         plugin_dirs.append(os.path.join(self.vlc_dir, "plugins"))
         plugin_path = ";".join(plugin_dirs)
         os.environ["VLC_PLUGIN_PATH"] = plugin_path
+        # Configure bundled portable JRE 11 (for BD-J Java disc menus) if present
+        app_root = os.path.dirname(os.path.abspath(plugin_root))
+        jre_dir = os.path.join(app_root, "jre")
+        jre_bin = os.path.join(jre_dir, "bin")
+        jre_srv = os.path.join(jre_bin, "server")
+        if os.path.isdir(jre_srv):
+            os.add_dll_directory(jre_bin)
+            os.add_dll_directory(jre_srv)
+            os.environ["JAVA_HOME"] = jre_dir
+            os.environ["PATH"] = f"{jre_bin};{jre_srv};" + os.environ.get("PATH", "")
+
         # LibVLC 3.0 on Windows is built with MinGW (msvcrt.dll), which keeps a separate
-        # CRT env block from Python 3.12's ucrtbase.dll — push VLC_PLUGIN_PATH into msvcrt too!
+        # CRT env block from Python 3.12's ucrtbase.dll — push env vars into msvcrt too!
         try:
             ctypes.windll.kernel32.SetEnvironmentVariableW("VLC_PLUGIN_PATH", plugin_path)
             msvcrt = ctypes.CDLL("msvcrt")
             msvcrt._wputenv.argtypes = [ctypes.c_wchar_p]
             msvcrt._wputenv(f"VLC_PLUGIN_PATH={plugin_path}")
+            if os.path.isdir(jre_srv):
+                ctypes.windll.kernel32.SetEnvironmentVariableW("JAVA_HOME", jre_dir)
+                ctypes.windll.kernel32.SetEnvironmentVariableW("PATH", os.environ["PATH"])
+                msvcrt._wputenv(f"JAVA_HOME={jre_dir}")
+                msvcrt._wputenv(f"PATH={os.environ['PATH']}")
         except Exception:
             pass
 
@@ -122,7 +138,7 @@ class LibVlcBackend:
         self._mp = None
         self._hwnd = None
         self._inst_cfg = None
-        self._ensure_instance(use_mvc=True, output_mode=3, swap_eyes=False, passthrough=passthrough)
+        self._ensure_instance(use_mvc=True, output_mode=3, swap_eyes=False, passthrough=passthrough, bd_menu=False)
 
     def _bind_api(self):
         d = self._dll
@@ -198,9 +214,15 @@ class LibVlcBackend:
         d.libvlc_media_player_set_chapter.argtypes = [c_vp, c_i]
         d.libvlc_media_player_previous_chapter.argtypes = [c_vp]
         d.libvlc_media_player_next_chapter.argtypes = [c_vp]
+        d.libvlc_media_player_navigate.argtypes = [c_vp, c_u]
+        d.libvlc_media_player_get_title_count.argtypes = [c_vp]
+        d.libvlc_media_player_get_title_count.restype = c_i
+        d.libvlc_media_player_set_title.argtypes = [c_vp, c_i]
 
-    def _ensure_instance(self, use_mvc: bool, output_mode: int, swap_eyes: bool, passthrough: bool):
-        cfg = (bool(use_mvc), int(output_mode), bool(swap_eyes), bool(passthrough))
+    def _ensure_instance(
+        self, use_mvc: bool, output_mode: int, swap_eyes: bool, passthrough: bool, bd_menu: bool = False
+    ):
+        cfg = (bool(use_mvc), int(output_mode), bool(swap_eyes), bool(passthrough), bool(bd_menu))
         if self._inst is not None and self._inst_cfg == cfg:
             return
         if self._mp:
@@ -221,6 +243,13 @@ class LibVlcBackend:
             b"--mmdevice-passthrough=2" if passthrough else b"--mmdevice-passthrough=0",
             b"--spdif" if passthrough else b"--no-spdif",
         ]
+        if bd_menu:
+            args.append(b"--no-vlc4mvc-bd3d-auto")
+            args.append(b"--bluray-menu")
+        else:
+            args.append(b"--vlc4mvc-bd3d-auto")
+            args.append(b"--no-bluray-menu")
+
         if use_mvc:
             args.append(b"--codec=vlc4mvc,any")
             args.append(f"--vlc4mvc-output={output_mode}".encode("utf-8"))
@@ -231,9 +260,9 @@ class LibVlcBackend:
         arr = (ctypes.c_char_p * len(args))(*args)
         self._inst = self._dll.libvlc_new(len(args), arr)
         self._mp = self._dll.libvlc_media_player_new(self._inst)
-        # Let Qt handle keyboard & mouse cleanly
+        # In BD-J disc menu mode, let VLC receive mouse clicks/hover for interactive disc buttons
         self._dll.libvlc_video_set_key_input(self._mp, 0)
-        self._dll.libvlc_video_set_mouse_input(self._mp, 0)
+        self._dll.libvlc_video_set_mouse_input(self._mp, 1 if bd_menu else 0)
         if self._hwnd:
             self._dll.libvlc_media_player_set_hwnd(self._mp, ctypes.c_void_p(self._hwnd))
 
@@ -245,8 +274,13 @@ class LibVlcBackend:
     def set_passthrough(self, enabled: bool):
         if enabled == self.passthrough:
             return
-        use_mvc, out_m, swap, _ = self._inst_cfg or (True, 3, False, enabled)
-        self._ensure_instance(use_mvc, out_m, swap, enabled)
+        use_mvc, out_m, swap, _, bd_m = self._inst_cfg or (True, 3, False, enabled, False)
+        self._ensure_instance(use_mvc, out_m, swap, enabled, bd_m)
+
+    def navigate(self, action: int):
+        """Send Blu-ray menu navigation: 0=Activate, 1=Up, 2=Down, 3=Left, 4=Right, 5=Pop-Up."""
+        if self._mp:
+            self._dll.libvlc_media_player_navigate(self._mp, int(action))
 
     def play(
         self,
@@ -255,14 +289,17 @@ class LibVlcBackend:
         output_mode: int = 3,
         swap_eyes: bool = False,
         start_ms: int = 0,
+        bd_menu: bool = False,
     ):
         ctypes.windll.kernel32.SetEnvironmentVariableW("VLC4MVC_ACTIVE", "0")
         ctypes.windll.kernel32.SetEnvironmentVariableW("VLC4MVC_ACTIVE_MODE", "-1")
-        self._ensure_instance(use_mvc, output_mode, swap_eyes, self.passthrough)
+        is_iso = path.lower().endswith(".iso")
+        use_menu = bool(bd_menu and is_iso)
+        self._ensure_instance(use_mvc, output_mode, swap_eyes, self.passthrough, use_menu)
         media = self._dll.libvlc_media_new_path(self._inst, path.encode("utf-8"))
         if not media:
             return
-        if start_ms > 1500:
+        if start_ms > 1500 and not use_menu:
             self._dll.libvlc_media_add_option(media, f":start-time={start_ms / 1000.0:.3f}".encode("utf-8"))
         self._dll.libvlc_media_player_set_media(self._mp, media)
         self._dll.libvlc_media_release(media)

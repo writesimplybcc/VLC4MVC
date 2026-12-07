@@ -37,9 +37,10 @@
    - **`▼ Down`** — **1/6-Height Horizontal Quick Dock** (`Audio`, `Subtitles`, `Chapters`, `3D & Display`, `⚙ More`, `■ Stop`, live `3D UI` toggle pill).
    - **`⚙ More` (`M`)** — **Lower-Middle Quick Settings Popup** anchored directly on top of the 1/6 horizontal dock (`Subtitles`, `3D UI`, `TAB 4K`, `SBS 4K`, `FP 1920×2205`, `2D Only`, `Swap Eyes`, `Passthrough`, `Audio Sync ±50ms`, `■ Stop & Exit`).
 
-4. **Direct 3D Blu-ray `.iso` Playback (No Mounting or Remuxing Needed)**
-   - Built-in native UDF 2.50 + MPLS + `.SSIF` dual-PID (`0x1011` AVC + `0x1012` MVC) demuxer (`plugins/access/libvlc4mvc_bd3d_plugin.dll`).
-   - Automatically skips looping menu playlists, selects the main 3D MVC feature playlist (single-clip and multi-clip seamless branching), exposes all chapters, audio tracks (`DTS-HD MA`, `TrueHD/Atmos`, `AC-3`, `LPCM`), and PGS subtitles, and feeds stitched stereoscopic frames straight into `libvlc4mvc_plugin.dll`.
+4. **Direct 3D Blu-ray `.iso` Playback — Full Disc Menu (BD-J / HDMV) OR Instant Main Feature**
+   - **Full Disc Menu Mode (Default for `.iso`):** Uses our patched `libbluray 1.4.1` + FreeType + portable Temurin JRE 11 plugin (`plugins/access/liblibbluray_plugin.dll`) so decrypted 3D BD ISOs boot from **First-Play through animated 3D BD-J/HDMV disc menus** with interactive mouse & arrow-key navigation, **Pop-Up Menu (`P`)**, stereoscopic BD-J menu overlays (duplicated cleanly for TAB, SBS, and HDMI 1.4a Frame Packing), and live `PID 0x1011 + 0x1012` MVC 3D stitching straight into `libvlc4mvc_plugin.dll`.
+   - **Direct Main Feature Mode (Instant 3D):** Built-in native UDF 2.50 + MPLS + `.SSIF` demuxer (`plugins/access/libvlc4mvc_bd3d_plugin.dll`) that skips menus and jumps straight into the main 3D MVC feature (single-clip or multi-clip seamless branching) with zero Java startup.
+   - Switch anytime via the **Obsidian Hero Spotlight** (`▶ Play Disc Menu (3D)` / `▶ Direct Feature (3D)`) or in **Settings**.
    - Automatic Obsidian Cinema Wall metadata & widescreen poster thumbnail extraction for `.iso` files (`src/bd3d_iso_probe.py`).
 
 ---
@@ -57,6 +58,9 @@
 | `PageUp` / `PageDown` | Previous / Next Chapter |
 | `F` / `F11` / Double-Click | Toggle Fullscreen |
 | `3` | Toggle 3D UI manually (`OFF` ↔ `TAB` / `SBS` / `FP`) |
+| `Arrows` + `Enter` / Click *(Disc Menu)* | Navigate interactive Blu-ray BD-J / HDMV disc menu buttons |
+| `P` *(Disc Menu)* | Toggle Blu-ray Pop-Up Menu |
+| `Tab` *(Disc Menu)* | Toggle Timeline HUD while in Disc Menu mode |
 | `Esc` | Close Popup → Hide Overlay → Exit Fullscreen → Stop |
 
 ---
@@ -67,12 +71,15 @@
 F:\MVC Encoder\VLC4MVC-PC\
 ├── VLC4MVC-PC.vbs                    Silent double-click Windows launcher
 ├── VLC4MVC-PC.bat                    CLI / Emby External Player launcher
+├── jre\                                    Portable 64-bit Eclipse Temurin JRE 11 (for BD-J Java disc menus)
 ├── plugins\
-│   ├── access\libvlc4mvc_bd3d_plugin.dll  Native 64-bit Windows 3D BD ISO (UDF 2.50 + MPLS + SSIF MVC) demuxer
-│   └── codec\libvlc4mvc_plugin.dll        Native 64-bit Windows VLC 3.0.x edge264-mvc decoder (Modes 0..8 incl. 1920x2205 FP)
+│   ├── access\liblibbluray_plugin.dll      Patched 64-bit libbluray 1.4.1 + FreeType + live 3D MVC & stereo BD-J overlays
+│   ├── access\libbluray-*-1.4.1.jar        BD-J runtime JARs
+│   ├── access\libvlc4mvc_bd3d_plugin.dll   Native 64-bit Windows 3D BD ISO Direct Main Feature demuxer
+│   └── codec\libvlc4mvc_plugin.dll         Native 64-bit Windows VLC 3.0.x edge264-mvc decoder (Modes 0..8 incl. 1920x2205 FP)
 ├── src\
 │   ├── main.py                       VLC4MVCMainWindow, HWND video surface & auto-3D state machine
-│   ├── libvlc_backend.py             Zero-dependency ctypes LibVLC 3.0.x & WASAPI passthrough wrapper
+│   ├── libvlc_backend.py             Zero-dependency ctypes LibVLC 3.0.x, JRE 11 bootstrap & WASAPI passthrough wrapper
 │   ├── library_manager.py            Library scanner, resume history & background FFprobe/thumbnail cache
 │   ├── bd3d_iso_probe.py             Zero-dependency UDF 2.50 / MPLS metadata & thumbnail prober for 3D ISOs
 │   ├── stereo_ui.py                  StereoUiController & Native HiDPI/4K StereoViewport (TAB/SBS/FP)
@@ -80,7 +87,8 @@ F:\MVC Encoder\VLC4MVC-PC\
 │   ├── playback_overlay.py           Frameless translucent 3D HUD, ChapterSeekSlider, 1/6 Dock & Lower-Middle Popup
 │   └── plugin\
 │       ├── vlc4mvc_win.c             C source for native Windows libvlc4mvc_plugin.dll
-│       └── vlc4mvc_bd3d.c            C source for native Windows libvlc4mvc_bd3d_plugin.dll
+│       ├── vlc4mvc_bd3d.c            C source for native Windows libvlc4mvc_bd3d_plugin.dll
+│       └── bluray_mvc_win.c          C source for patched 3D MVC + Stereo BD-J liblibbluray_plugin.dll
 ├── docs\PROJECTOR_SETUP_GUIDE.md     Detailed HDMI 1.4a 3D hardware guide
 ├── shaders\                          DirectX 11 HLSL Frame Packing shaders
 └── tools\                            CEA/HDMI 1.4a 1920x2205 modelines

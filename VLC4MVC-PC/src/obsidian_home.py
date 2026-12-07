@@ -215,7 +215,7 @@ class MovieCardWidget(QtWidgets.QFrame):
 
 
 class ObsidianHomeWidget(QtWidgets.QWidget):
-    playRequested = QtCore.Signal(str, bool, int)  # (path, play_in_3d, start_ms)
+    playRequested = QtCore.Signal(str, bool, int, bool)  # (path, play_in_3d, start_ms, bd_menu)
     openFileRequested = QtCore.Signal()
     passthroughChanged = QtCore.Signal(bool)
 
@@ -372,6 +372,18 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         )
         self.btn_play_3d.clicked.connect(self._on_play_primary)
         cta_row.addWidget(self.btn_play_3d)
+
+        self.btn_play_alt_iso = QtWidgets.QPushButton("▶   Direct Feature (3D)")
+        self.btn_play_alt_iso.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_play_alt_iso.setFixedHeight(44)
+        self.btn_play_alt_iso.setStyleSheet(
+            "QPushButton { background-color: rgba(14, 52, 78, 225); color: #E0F2FE; border: 1px solid #38BDF8;"
+            " border-radius: 10px; padding: 0 20px; font-family: 'Segoe UI'; font-size: 13px; font-weight: 700; }"
+            "QPushButton:hover { background-color: rgba(20, 74, 108, 240); color: #FFFFFF; }"
+        )
+        self.btn_play_alt_iso.clicked.connect(self._on_play_alt_iso)
+        self.btn_play_alt_iso.hide()
+        cta_row.addWidget(self.btn_play_alt_iso)
 
         self.btn_play_2d = QtWidgets.QPushButton("▶   Play in 2D")
         self.btn_play_2d.setCursor(QtCore.Qt.PointingHandCursor)
@@ -564,6 +576,12 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         self.chk_fullscreen.toggled.connect(self._on_fullscreen_toggled)
         tog_lay.addWidget(self.chk_fullscreen)
 
+        self.chk_bd_menu = QtWidgets.QCheckBox("3D BD ISO: Full Disc Menu (BD-J / HDMV)")
+        self.chk_bd_menu.setChecked(self.config.bd_iso_menu)
+        self.chk_bd_menu.setStyleSheet(self.chk_passthrough.styleSheet())
+        self.chk_bd_menu.toggled.connect(self._on_bd_menu_toggled)
+        tog_lay.addWidget(self.chk_bd_menu)
+
         tog_lay.addStretch(1)
         outer.addWidget(card_tog)
 
@@ -646,6 +664,11 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         self.config.data["fullscreen_on_play"] = checked
         self.config.save()
 
+    def _on_bd_menu_toggled(self, checked: bool):
+        self.config.bd_iso_menu = checked
+        if self.items and 0 <= self.selected_idx < len(self.items):
+            self._update_hero(self.items[self.selected_idx])
+
     # ── TAB NAVIGATION & LIBRARY LOADING ────────────────────────────────────
 
     def switch_tab(self, key: str):
@@ -666,6 +689,7 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
             self._refresh_mode_buttons()
             self.chk_passthrough.setChecked(self.config.passthrough)
             self.chk_swap_eyes.setChecked(self.config.swap_eyes)
+            self.chk_bd_menu.setChecked(self.config.bd_iso_menu)
             self.stack.setCurrentWidget(self.page_settings)
 
     def _rebuild_folders_list(self):
@@ -812,15 +836,17 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
     def _activate_card(self, idx: int):
         if 0 <= idx < len(self.items):
             it = self.items[idx]
-            self.playRequested.emit(it.path, it.is_mvc_3d, 0)
+            use_menu = bool(it.path.lower().endswith(".iso") and self.config.bd_iso_menu)
+            self.playRequested.emit(it.path, it.is_mvc_3d, 0, use_menu)
 
     def _render_empty_hero(self):
         self._backdrop_pm = None
         self.lbl_kicker.setText("VLC4MVC CINEMA · READY")
         self.lbl_hero_title.setText("Add a 3D Movie Folder or Open a File")
-        self.lbl_hero_desc.setText("Click 'Open File' or switch to 'Folders / NAS' to browse your 3D Blu-ray MVC MKVs.")
+        self.lbl_hero_desc.setText("Click 'Open File' or switch to 'Folders / NAS' to browse your 3D Blu-ray MVC MKVs or ISOs.")
         self._set_badges([])
         self.btn_play_3d.setText("Open Movie File...")
+        self.btn_play_alt_iso.hide()
         self.btn_play_2d.hide()
         self.btn_resume.hide()
         self.btn_chapters_info.hide()
@@ -869,15 +895,29 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
             badges.append((format_size(item.size_bytes), "rgba(22, 30, 46, 215)", "#CBD5E1", "rgba(255,255,255,28)"))
         self._set_badges(badges)
 
+        is_iso = item.path.lower().endswith(".iso")
         if item.is_mvc_3d:
             desc = "Full-resolution stereoscopic MVC 3D playback via native edge264-mvc decoder."
+            if is_iso:
+                desc = "Decrypted 3D Blu-ray ISO — boot from the interactive BD-J/HDMV Disc Menu or jump straight into the 3D main feature."
             if item.audio_summary:
                 desc += f" Primary audio: {item.audio_summary}."
-            self.btn_play_3d.setText("▶   Play in 3D")
+            if is_iso:
+                if self.config.bd_iso_menu:
+                    self.btn_play_3d.setText("▶   Play Disc Menu (3D)")
+                    self.btn_play_alt_iso.setText("▶   Direct Feature (3D)")
+                else:
+                    self.btn_play_3d.setText("▶   Direct Feature (3D)")
+                    self.btn_play_alt_iso.setText("▶   Play Disc Menu (3D)")
+                self.btn_play_alt_iso.show()
+            else:
+                self.btn_play_3d.setText("▶   Play in 3D")
+                self.btn_play_alt_iso.hide()
             self.btn_play_2d.show()
         else:
             desc = f"Standard 2D playback ({item.audio_summary or 'Direct audio'}). Automatically switches interface to 2D."
-            self.btn_play_3d.setText("▶   Play Movie")
+            self.btn_play_3d.setText("▶   Play Disc Menu" if is_iso else "▶   Play Movie")
+            self.btn_play_alt_iso.hide()
             self.btn_play_2d.hide()
         self.lbl_hero_desc.setText(desc)
 
@@ -905,19 +945,27 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
             self.openFileRequested.emit()
             return
         it = self.items[self.selected_idx]
-        self.playRequested.emit(it.path, it.is_mvc_3d, 0)
+        use_menu = bool(it.path.lower().endswith(".iso") and self.config.bd_iso_menu)
+        self.playRequested.emit(it.path, it.is_mvc_3d, 0, use_menu)
+
+    def _on_play_alt_iso(self):
+        if not self.items:
+            return
+        it = self.items[self.selected_idx]
+        use_menu = not self.config.bd_iso_menu
+        self.playRequested.emit(it.path, it.is_mvc_3d, 0, use_menu)
 
     def _on_play_2d(self):
         if not self.items:
             return
         it = self.items[self.selected_idx]
-        self.playRequested.emit(it.path, False, 0)
+        self.playRequested.emit(it.path, False, 0, False)
 
     def _on_resume(self):
         if not self.items:
             return
         it = self.items[self.selected_idx]
-        self.playRequested.emit(it.path, it.is_mvc_3d, it.resume_ms)
+        self.playRequested.emit(it.path, it.is_mvc_3d, it.resume_ms, False)
 
     # ── KEYBOARD NAVIGATION ─────────────────────────────────────────────────
 

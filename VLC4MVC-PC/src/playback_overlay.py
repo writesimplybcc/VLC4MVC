@@ -171,6 +171,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
     swapEyesToggled = QtCore.Signal()
     passthroughToggled = QtCore.Signal()
     audioDelayAdjusted = QtCore.Signal(int)  # delta_ms
+    bdPopupMenuRequested = QtCore.Signal()
     closeOverlayRequested = QtCore.Signal()
 
     def __init__(self, stereo_ctrl: StereoUiController, parent=None):
@@ -193,6 +194,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self._is_playing: bool = True
         self._title: str = ""
         self._is_3d_stream: bool = False
+        self._bd_menu_mode: bool = False
 
         self.setAttribute(QtCore.Qt.WA_TranslucentBackground, True)
         self._build_ui()
@@ -375,6 +377,10 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
 
         tr_row.addStretch(1)
 
+        self.btn_hud_popup = _tbtn("☰  Pop-Up Menu", self.bdPopupMenuRequested.emit)
+        self.btn_hud_popup.hide()
+        tr_row.addWidget(self.btn_hud_popup)
+
         self.btn_open_dock = _tbtn("▼  Quick Dock", lambda: self.set_overlay_mode("dock"))
         tr_row.addWidget(self.btn_open_dock)
         hud_lay.addLayout(tr_row)
@@ -412,6 +418,18 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self.btn_dock_more.setFixedHeight(32)
         self.btn_dock_more.clicked.connect(self.toggle_more_popup)
         tab_row.addWidget(self.btn_dock_more)
+
+        self.btn_dock_popup = QtWidgets.QPushButton("☰  Pop-Up Menu")
+        self.btn_dock_popup.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_dock_popup.setFixedHeight(32)
+        self.btn_dock_popup.setStyleSheet(
+            "QPushButton { background-color: rgba(14, 52, 78, 225); color: #E0F2FE; border: 1px solid #38BDF8;"
+            " border-radius: 16px; padding: 0 14px; font-family: 'Segoe UI'; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { background-color: rgba(20, 74, 108, 240); color: #FFFFFF; }"
+        )
+        self.btn_dock_popup.clicked.connect(self.bdPopupMenuRequested.emit)
+        self.btn_dock_popup.hide()
+        tab_row.addWidget(self.btn_dock_popup)
 
         self.btn_dock_stop = QtWidgets.QPushButton("■  Stop")
         self.btn_dock_stop.setCursor(QtCore.Qt.PointingHandCursor)
@@ -580,6 +598,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         swap_eyes: bool,
         passthrough: bool,
         audio_delay_ms: int,
+        bd_menu_mode: bool = False,
     ):
         tracks_changed = (
             len(audio_tracks) != len(self._audio_tracks)
@@ -607,6 +626,14 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self._swap_eyes = swap_eyes
         self._passthrough = passthrough
         self._audio_delay_ms = audio_delay_ms
+        self._bd_menu_mode = bd_menu_mode
+
+        self.btn_hud_popup.setVisible(bd_menu_mode)
+        self.btn_dock_popup.setVisible(bd_menu_mode)
+        if bd_menu_mode:
+            self.lbl_hud_hint.setText("Disc Menu: Arrows+Enter / Click · P Pop-Up Menu · Tab Timeline · M Quick Dock · S Stop")
+        else:
+            self.lbl_hud_hint.setText("▲ Timeline · ▼ Quick Dock · Space Pause · S Stop · F Fullscreen · ESC Hide")
 
         self.lbl_movie_title.setText(title or "Now Playing")
         self.lbl_stream_badge.setText("H.264 MVC 3D" if is_3d_stream else "2D STREAM")

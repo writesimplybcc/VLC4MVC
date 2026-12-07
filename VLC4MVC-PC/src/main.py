@@ -88,6 +88,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self._current_path: str = ""
         self._current_title: str = ""
         self._current_use_mvc: bool = False
+        self._current_bd_menu: bool = False
         self._playback_started_ts: float = 0.0
         self._stream_mode_resolved: bool = False
         self._was_fullscreen_before_play: bool = False
@@ -121,9 +122,10 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self._hud_hide_timer.timeout.connect(self._auto_hide_hud)
 
         if initial_file and os.path.isfile(initial_file):
+            use_menu = bool(initial_file.lower().endswith(".iso") and self.config.bd_iso_menu)
             QtCore.QTimer.singleShot(
                 120,
-                lambda f=initial_file: self.start_playback(f, play_in_3d=is_likely_3d_name(f), start_ms=0),
+                lambda f=initial_file, m=use_menu: self.start_playback(f, play_in_3d=is_likely_3d_name(f), start_ms=0, bd_menu=m),
             )
 
     def _connect_signals(self):
@@ -153,6 +155,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         c.swapEyesToggled.connect(self._on_toggle_swap_live)
         c.passthroughToggled.connect(self._on_toggle_passthrough_live)
         c.audioDelayAdjusted.connect(self._on_adjust_audio_delay)
+        c.bdPopupMenuRequested.connect(self._on_bd_popup_menu)
         c.closeOverlayRequested.connect(self.hide_overlay)
         self.overlay.keyForwarded.connect(self.keyPressEvent)
 
@@ -166,7 +169,8 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             "Video Files (*.mkv *.mp4 *.m2ts *.ts *.mov *.avi *.iso *.webm);;All Files (*.*)",
         )
         if path and os.path.isfile(path):
-            self.start_playback(path, play_in_3d=True, start_ms=self.config.get_resume(path))
+            use_menu = bool(path.lower().endswith(".iso") and self.config.bd_iso_menu)
+            self.start_playback(path, play_in_3d=True, start_ms=0 if use_menu else self.config.get_resume(path), bd_menu=use_menu)
 
     def dragEnterEvent(self, event: QtGui.QDragEnterEvent):
         if event.mimeData().hasUrls():
@@ -180,12 +184,13 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         for url in event.mimeData().urls():
             path = url.toLocalFile()
             if os.path.isfile(path):
-                self.start_playback(path, play_in_3d=True, start_ms=self.config.get_resume(path))
+                use_menu = bool(path.lower().endswith(".iso") and self.config.bd_iso_menu)
+                self.start_playback(path, play_in_3d=True, start_ms=0 if use_menu else self.config.get_resume(path), bd_menu=use_menu)
                 return
 
     # ── PLAYBACK LIFECYCLE ──────────────────────────────────────────────────
 
-    def start_playback(self, path: str, play_in_3d: bool, start_ms: int = 0):
+    def start_playback(self, path: str, play_in_3d: bool, start_ms: int = 0, bd_menu: bool = False):
         if not os.path.isfile(path):
             return
 
@@ -193,6 +198,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         item = self.config.build_media_item(path)
         self._current_title = item.title
         self._current_use_mvc = bool(play_in_3d and self.config.output_mode != 6)
+        self._current_bd_menu = bool(bd_menu and path.lower().endswith(".iso"))
         self._playback_started_ts = time.monotonic()
         self._stream_mode_resolved = False
 
@@ -216,10 +222,14 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             output_mode=self.config.output_mode,
             swap_eyes=self.config.swap_eyes,
             start_ms=start_ms,
+            bd_menu=self._current_bd_menu,
         )
 
         self._poll_timer.start()
-        self.show_overlay("hud", auto_hide=True)
+        if not self._current_bd_menu:
+            self.show_overlay("hud", auto_hide=True)
+        else:
+            self.hide_overlay()
 
     def stop_playback(self):
         if not self._in_playback:
@@ -266,6 +276,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             output_mode=self.config.output_mode,
             swap_eyes=self.config.swap_eyes,
             start_ms=pos_ms,
+            bd_menu=self._current_bd_menu,
         )
 
     # ── LIVE POLLING & AUTO-DETECT 3D UI STATE MACHINE ──────────────────────
@@ -319,6 +330,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
                 swap_eyes=self.config.swap_eyes,
                 passthrough=self.config.passthrough,
                 audio_delay_ms=delay_ms,
+                bd_menu_mode=self._current_bd_menu,
             )
 
     # ── OVERLAY CONTROL & GEOMETRY SYNC ─────────────────────────────────────
@@ -348,11 +360,11 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             self.hide_overlay()
 
     def _on_video_mouse_move(self):
-        if self._in_playback and self.overlay.content.mode != "dock":
+        if self._in_playback and not self._current_bd_menu and self.overlay.content.mode != "dock":
             self.show_overlay("hud", auto_hide=True)
 
     def _on_video_click(self):
-        if not self._in_playback:
+        if not self._in_playback or self._current_bd_menu:
             return
         if self.overlay.isVisible():
             self.hide_overlay()
@@ -432,6 +444,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
                 output_mode=self.config.output_mode,
                 swap_eyes=self.config.swap_eyes,
                 start_ms=pos_ms,
+                bd_menu=self._current_bd_menu,
             )
 
     def _on_passthrough_changed_from_settings(self, enabled: bool):
@@ -442,6 +455,11 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         cur_us = self.backend.get_audio_delay_us()
         self.backend.set_audio_delay_us(cur_us + delta_ms * 1000)
         QtCore.QTimer.singleShot(60, self._poll_playback)
+
+    def _on_bd_popup_menu(self):
+        if self._in_playback and self._current_bd_menu:
+            self.hide_overlay()
+            self.backend.navigate(5)  # libvlc_navigate_popup
 
     def toggle_fullscreen(self):
         if self.isFullScreen():
@@ -470,6 +488,30 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
                 return
             self.home_widget.keyPressEvent(event)
             return
+
+        # Full Disc Menu (BD-J / HDMV) interactive navigation when overlay is hidden
+        if self._current_bd_menu:
+            if k == QtCore.Qt.Key_P:
+                self._on_bd_popup_menu()
+                return
+            if k == QtCore.Qt.Key_Tab:
+                if self.overlay.isVisible() and self.overlay.content.mode == "hud":
+                    self.hide_overlay()
+                else:
+                    self.show_overlay("hud", auto_hide=True)
+                return
+            if not self.overlay.isVisible():
+                nav_map = {
+                    QtCore.Qt.Key_Return: 0,
+                    QtCore.Qt.Key_Enter: 0,
+                    QtCore.Qt.Key_Up: 1,
+                    QtCore.Qt.Key_Down: 2,
+                    QtCore.Qt.Key_Left: 3,
+                    QtCore.Qt.Key_Right: 4,
+                }
+                if k in nav_map:
+                    self.backend.navigate(nav_map[k])
+                    return
 
         # Active Playback Shortcuts (matches VLC4MVC Android TV D-Pad mapping)
         if k == QtCore.Qt.Key_Up:
