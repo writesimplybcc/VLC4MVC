@@ -1,6 +1,7 @@
 package org.videolan.vlc.gui.video
 
 import android.graphics.Color
+import android.system.Os
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
@@ -58,6 +59,9 @@ class HorizontalQuickDockController(
     private var qsStopExit: TextView? = null
     private var qsSubOff: TextView? = null
     private var qsVlcMore: TextView? = null
+    private var qsSubSizeMinus: TextView? = null
+    private var qsSubSizeReset: TextView? = null
+    private var qsSubSizePlus: TextView? = null
 
     private var activeTab: DockTab = DockTab.AUDIO
     private val adapter = DockItemAdapter()
@@ -155,6 +159,9 @@ class HorizontalQuickDockController(
         qsStopExit = v.findViewById(R.id.qs_stop_exit)
         qsSubOff = v.findViewById(R.id.qs_sub_off)
         qsVlcMore = v.findViewById(R.id.qs_vlc_more)
+        qsSubSizeMinus = v.findViewById(R.id.qs_sub_size_minus)
+        qsSubSizeReset = v.findViewById(R.id.qs_sub_size_reset)
+        qsSubSizePlus = v.findViewById(R.id.qs_sub_size_plus)
 
         recycler?.layoutManager = LinearLayoutManager(player, LinearLayoutManager.HORIZONTAL, false)
         recycler?.adapter = adapter
@@ -211,6 +218,9 @@ class HorizontalQuickDockController(
             hideAll()
             player.showAdvancedOptions()
         }
+        qsSubSizeMinus?.setOnClickListener { adjustSubtitleSize(-10) }
+        qsSubSizePlus?.setOnClickListener { adjustSubtitleSize(10) }
+        qsSubSizeReset?.setOnClickListener { setSubtitleSize(100) }
     }
 
     private fun selectTab(tab: DockTab) {
@@ -283,6 +293,9 @@ class HorizontalQuickDockController(
         qsPassthrough?.isSelected = pt
         qsPassthrough?.text = if (pt) "● Passthrough: ON" else "Passthrough: OFF"
         qsDelayReset?.text = "${delayMs} ms"
+        val subScale = (prefs.getString("vlc4mvc_sub_scale", "100") ?: "100").toIntOrNull() ?: 100
+        qsSubSizeReset?.text = "${subScale}%"
+        qsSubSizeReset?.isSelected = subScale != 100
     }
 
     private fun populateItemsForActiveTab() {
@@ -405,6 +418,23 @@ class HorizontalQuickDockController(
         val service = player.service ?: return
         val next = service.audioDelay + deltaUs
         service.setAudioDelay(next)
+        updateQuickSettingsPopupState()
+    }
+
+    private fun adjustSubtitleSize(deltaPct: Int) {
+        val prefs = Settings.getInstance(player)
+        val cur = (prefs.getString("vlc4mvc_sub_scale", "100") ?: "100").toIntOrNull() ?: 100
+        val next = (cur + deltaPct).coerceIn(50, 200)
+        setSubtitleSize(next)
+    }
+
+    private fun setSubtitleSize(scalePct: Int) {
+        val clamped = scalePct.coerceIn(50, 200)
+        val prefs = Settings.getInstance(player)
+        prefs.putSingle("vlc4mvc_sub_scale", clamped.toString())
+        try {
+            Os.setenv("VLC4MVC_SUB_SCALE", clamped.toString(), true)
+        } catch (_: Throwable) {}
         updateQuickSettingsPopupState()
     }
 

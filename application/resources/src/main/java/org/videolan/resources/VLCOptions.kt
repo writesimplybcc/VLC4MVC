@@ -246,6 +246,7 @@ object VLCOptions {
             else options.add("--no-vlc4mvc-swap-eyes")
             val subScale = pref.getString("vlc4mvc_sub_scale", "100") ?: "100"
             options.add("--vlc4mvc-sub-scale=$subScale")
+            try { android.system.Os.setenv("VLC4MVC_SUB_SCALE", subScale, true) } catch (_: Throwable) {}
             if (pref.getBoolean("vlc4mvc_cih_clamp", false)) options.add("--vlc4mvc-screen-ar=1")
             else options.add("--vlc4mvc-screen-ar=0")
             if (BuildConfig.DEBUG) Log.d(this::class.java.simpleName, "VLC Options: ${options.joinToString(" ")}")
@@ -344,6 +345,7 @@ object VLCOptions {
         else media.addOption(":no-vlc4mvc-swap-eyes")
         val subScale = prefs.getString("vlc4mvc_sub_scale", "100") ?: "100"
         media.addOption(":vlc4mvc-sub-scale=$subScale")
+        try { android.system.Os.setenv("VLC4MVC_SUB_SCALE", subScale, true) } catch (_: Throwable) {}
         if (prefs.getBoolean("vlc4mvc_cih_clamp", false)) media.addOption(":vlc4mvc-screen-ar=1")
         else media.addOption(":vlc4mvc-screen-ar=0")
     }

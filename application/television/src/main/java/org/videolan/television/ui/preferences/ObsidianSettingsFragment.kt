@@ -320,9 +320,33 @@ class ObsidianSettingsFragment : Fragment() {
                 defaultVal = true
             ),
             SettingEntry.Choice(
+                key = "vlc4mvc_sub_scale",
+                title = "Subtitles Size (SUP / 3D Scale)",
+                summary = "Live scale for Blu-ray SUP/PGS and text subtitles (also adjustable during playback)",
+                defaultVal = "100",
+                options = listOf(
+                    "50" to "50% (Tiny)",
+                    "60" to "60% (Ultra-Compact)",
+                    "70" to "70% (Small)",
+                    "80" to "80% (Compact)",
+                    "90" to "90% (Slightly Smaller)",
+                    "100" to "100% (Normal)",
+                    "110" to "110% (Slightly Larger)",
+                    "120" to "120% (Large)",
+                    "130" to "130% (Extra Large)",
+                    "140" to "140% (Huge)",
+                    "150" to "150% (Giant)",
+                    "175" to "175% (Max+)",
+                    "200" to "200% (Double)"
+                ),
+                onChanged = { v ->
+                    try { android.system.Os.setenv("VLC4MVC_SUB_SCALE", v, true) } catch (_: Throwable) {}
+                }
+            ),
+            SettingEntry.Choice(
                 key = "subtitles_size",
-                title = "Subtitle Text Size",
-                summary = "Adjust text subtitle scale (PGS Blu-ray subs are automatically fitted to 3D eyes)",
+                title = "Subtitle Text Font Size",
+                summary = "Base FreeType font size for SRT/ASS text subtitles",
                 defaultVal = "16",
                 options = listOf(
                     "19" to "Small",
