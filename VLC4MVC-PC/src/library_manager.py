@@ -73,6 +73,7 @@ class AppConfig:
             "passthrough": True,    # Default: ON
             "fullscreen_on_play": True,
             "bd_iso_menu": True,    # Start decrypted 3D BD ISOs from Full Disc Menu (BD-J/HDMV)
+            "sub_scale": 100,       # Live subtitle size percentage (50–200)
             "resume": {},           # path -> ms
             "history": [],          # list of paths (most recent first)
         })
@@ -164,6 +165,16 @@ class AppConfig:
     @bd_iso_menu.setter
     def bd_iso_menu(self, val: bool):
         self.data["bd_iso_menu"] = bool(val)
+        self.save()
+
+    @property
+    def sub_scale(self) -> int:
+        val = int(self.data.get("sub_scale", 100))
+        return max(50, min(200, val))
+
+    @sub_scale.setter
+    def sub_scale(self, val: int):
+        self.data["sub_scale"] = max(50, min(200, int(val)))
         self.save()
 
     def record_playback(self, path: str, pos_ms: int, length_ms: int):

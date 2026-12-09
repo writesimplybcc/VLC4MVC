@@ -171,6 +171,8 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
     swapEyesToggled = QtCore.Signal()
     passthroughToggled = QtCore.Signal()
     audioDelayAdjusted = QtCore.Signal(int)  # delta_ms
+    subtitleSizeAdjusted = QtCore.Signal(int)  # delta_pct
+    subtitleSizeReset = QtCore.Signal()
     bdPopupMenuRequested = QtCore.Signal()
     closeOverlayRequested = QtCore.Signal()
 
@@ -191,6 +193,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self._swap_eyes: bool = False
         self._passthrough: bool = True
         self._audio_delay_ms: int = 0
+        self._sub_scale: int = 100
         self._is_playing: bool = True
         self._title: str = ""
         self._is_3d_stream: bool = False
@@ -298,6 +301,11 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self.pop_pb_row = QtWidgets.QHBoxLayout()
         self.pop_pb_row.setSpacing(8)
         pop_lay.addLayout(self.pop_pb_row)
+
+        # Popup Row 3b: Playback -> Subtitles Size (live resize)
+        self.pop_subsize_row = QtWidgets.QHBoxLayout()
+        self.pop_subsize_row.setSpacing(8)
+        pop_lay.addLayout(self.pop_subsize_row)
 
         popup_row.addWidget(self.more_popup)
         popup_row.addStretch(1)
@@ -598,6 +606,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         swap_eyes: bool,
         passthrough: bool,
         audio_delay_ms: int,
+        sub_scale: int = 100,
         bd_menu_mode: bool = False,
     ):
         tracks_changed = (
@@ -611,6 +620,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
             or swap_eyes != self._swap_eyes
             or passthrough != self._passthrough
             or audio_delay_ms != self._audio_delay_ms
+            or sub_scale != self._sub_scale
         )
 
         self._title = title
@@ -626,6 +636,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         self._swap_eyes = swap_eyes
         self._passthrough = passthrough
         self._audio_delay_ms = audio_delay_ms
+        self._sub_scale = sub_scale
         self._bd_menu_mode = bd_menu_mode
 
         self.btn_hud_popup.setVisible(bd_menu_mode)
@@ -771,7 +782,7 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         return l
 
     def _rebuild_more_popup(self):
-        for lay in (self.pop_sub_row, self.pop_3d_row, self.pop_pb_row):
+        for lay in (self.pop_sub_row, self.pop_3d_row, self.pop_pb_row, self.pop_subsize_row):
             self._clear_layout(lay)
 
         # Row 1: Subtitles
@@ -811,6 +822,18 @@ class PlaybackOverlayContent(QtWidgets.QWidget):
         )
         self.pop_pb_row.addWidget(self._chip("Sync +50ms", False, lambda: self.audioDelayAdjusted.emit(50)))
         self.pop_pb_row.addStretch(1)
+
+        # Row 3b: Playback -> Subtitles Size (live resize for SUP/PGS & text subtitles)
+        self.pop_subsize_row.addWidget(self._row_label(""))
+        lbl_ss = QtWidgets.QLabel("Subtitles Size")
+        lbl_ss.setStyleSheet("color: #CBD5E1; font-family: 'Segoe UI'; font-size: 11px; font-weight: 700; border: none; background: transparent;")
+        self.pop_subsize_row.addWidget(lbl_ss)
+        self.pop_subsize_row.addWidget(self._chip("−10%", False, lambda: self.subtitleSizeAdjusted.emit(-10)))
+        self.pop_subsize_row.addWidget(
+            self._chip(f"{self._sub_scale}%", self._sub_scale != 100, self.subtitleSizeReset.emit)
+        )
+        self.pop_subsize_row.addWidget(self._chip("+10%", False, lambda: self.subtitleSizeAdjusted.emit(10)))
+        self.pop_subsize_row.addStretch(1)
 
 
 class PlaybackOverlayWindow(QtWidgets.QWidget):

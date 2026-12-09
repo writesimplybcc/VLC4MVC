@@ -82,7 +82,11 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self.stereo_ctrl = StereoUiController(self.config)
 
         plugin_root = os.path.join(APP_ROOT, "plugins")
-        self.backend = LibVlcBackend(plugin_root=plugin_root, passthrough=self.config.passthrough)
+        self.backend = LibVlcBackend(
+            plugin_root=plugin_root,
+            passthrough=self.config.passthrough,
+            sub_scale=self.config.sub_scale,
+        )
 
         self._in_playback = False
         self._current_path: str = ""
@@ -133,6 +137,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self.home_widget.playRequested.connect(self.start_playback)
         self.home_widget.openFileRequested.connect(self.open_file_dialog)
         self.home_widget.passthroughChanged.connect(self._on_passthrough_changed_from_settings)
+        self.home_widget.subScaleChanged.connect(self._on_sub_scale_changed_from_settings)
 
         # Video surface mouse signals
         self.video_surface.mouseMoved.connect(self._on_video_mouse_move)
@@ -155,6 +160,8 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         c.swapEyesToggled.connect(self._on_toggle_swap_live)
         c.passthroughToggled.connect(self._on_toggle_passthrough_live)
         c.audioDelayAdjusted.connect(self._on_adjust_audio_delay)
+        c.subtitleSizeAdjusted.connect(self._on_adjust_subtitle_size)
+        c.subtitleSizeReset.connect(self._on_reset_subtitle_size)
         c.bdPopupMenuRequested.connect(self._on_bd_popup_menu)
         c.closeOverlayRequested.connect(self.hide_overlay)
         self.overlay.keyForwarded.connect(self.keyPressEvent)
@@ -330,6 +337,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
                 swap_eyes=self.config.swap_eyes,
                 passthrough=self.config.passthrough,
                 audio_delay_ms=delay_ms,
+                sub_scale=self.config.sub_scale,
                 bd_menu_mode=self._current_bd_menu,
             )
 
@@ -455,6 +463,20 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         cur_us = self.backend.get_audio_delay_us()
         self.backend.set_audio_delay_us(cur_us + delta_ms * 1000)
         QtCore.QTimer.singleShot(60, self._poll_playback)
+
+    def _on_adjust_subtitle_size(self, delta_pct: int):
+        next_scale = max(50, min(200, self.config.sub_scale + delta_pct))
+        self.config.sub_scale = next_scale
+        self.backend.set_sub_scale(next_scale)
+        self._poll_playback()
+
+    def _on_reset_subtitle_size(self):
+        self.config.sub_scale = 100
+        self.backend.set_sub_scale(100)
+        self._poll_playback()
+
+    def _on_sub_scale_changed_from_settings(self, scale_pct: int):
+        self.backend.set_sub_scale(scale_pct)
 
     def _on_bd_popup_menu(self):
         if self._in_playback and self._current_bd_menu:

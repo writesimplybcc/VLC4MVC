@@ -93,10 +93,11 @@ def get_native_mvc_mode() -> int:
 
 
 class LibVlcBackend:
-    def __init__(self, plugin_root: str, passthrough: bool = True):
+    def __init__(self, plugin_root: str, passthrough: bool = True, sub_scale: int = 100):
         self.vlc_dir = find_vlc_dir()
         self.plugin_root = plugin_root
         self.passthrough = passthrough
+        self.sub_scale = max(50, min(200, int(sub_scale)))
 
         os.add_dll_directory(self.vlc_dir)
         plugin_dirs = []
@@ -138,7 +139,22 @@ class LibVlcBackend:
         self._mp = None
         self._hwnd = None
         self._inst_cfg = None
+        self.set_sub_scale(self.sub_scale)
         self._ensure_instance(use_mvc=True, output_mode=3, swap_eyes=False, passthrough=passthrough, bd_menu=False)
+
+    def _set_process_env(self, key: str, value: str):
+        os.environ[key] = value
+        try:
+            ctypes.windll.kernel32.SetEnvironmentVariableW(key, value)
+            msvcrt = ctypes.CDLL("msvcrt")
+            msvcrt._wputenv.argtypes = [ctypes.c_wchar_p]
+            msvcrt._wputenv(f"{key}={value}")
+        except Exception:
+            pass
+
+    def set_sub_scale(self, scale_pct: int):
+        self.sub_scale = max(50, min(200, int(scale_pct)))
+        self._set_process_env("VLC4MVC_SUB_SCALE", str(self.sub_scale))
 
     def _bind_api(self):
         d = self._dll
@@ -239,6 +255,7 @@ class LibVlcBackend:
             b"--no-plugins-cache",
             b"--no-video-title-show",
             b"--no-osd",
+            f"--sub-text-scale={self.sub_scale}".encode("utf-8"),
             b"--aout=mmdevice",
             b"--mmdevice-passthrough=2" if passthrough else b"--mmdevice-passthrough=0",
             b"--spdif" if passthrough else b"--no-spdif",
@@ -291,8 +308,10 @@ class LibVlcBackend:
         start_ms: int = 0,
         bd_menu: bool = False,
     ):
-        ctypes.windll.kernel32.SetEnvironmentVariableW("VLC4MVC_ACTIVE", "0")
-        ctypes.windll.kernel32.SetEnvironmentVariableW("VLC4MVC_ACTIVE_MODE", "-1")
+        self._set_process_env("VLC4MVC_ACTIVE", "0")
+        self._set_process_env("VLC4MVC_ACTIVE_MODE", "-1")
+        self._set_process_env("VLC4MVC_SWAP_EYES", "1" if swap_eyes else "0")
+        self._set_process_env("VLC4MVC_SUB_SCALE", str(self.sub_scale))
         is_iso = path.lower().endswith(".iso")
         use_menu = bool(bd_menu and is_iso)
         self._ensure_instance(use_mvc, output_mode, swap_eyes, self.passthrough, use_menu)

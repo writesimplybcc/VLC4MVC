@@ -218,6 +218,7 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
     playRequested = QtCore.Signal(str, bool, int, bool)  # (path, play_in_3d, start_ms, bd_menu)
     openFileRequested = QtCore.Signal()
     passthroughChanged = QtCore.Signal(bool)
+    subScaleChanged = QtCore.Signal(int)
 
     def __init__(self, config: AppConfig, stereo_ctrl: StereoUiController, parent=None):
         super().__init__(parent)
@@ -585,6 +586,52 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         tog_lay.addStretch(1)
         outer.addWidget(card_tog)
 
+        # Subtitles Size Card (SUP / 3D Live Scale)
+        card_sub = QtWidgets.QFrame()
+        card_sub.setStyleSheet(
+            "QFrame { background-color: rgba(15, 22, 34, 220); border: 1px solid rgba(255,255,255,24); border-radius: 14px; }"
+        )
+        sub_lay = QtWidgets.QHBoxLayout(card_sub)
+        sub_lay.setContentsMargins(20, 14, 20, 14)
+        sub_lay.setSpacing(10)
+
+        lbl_sub_title = QtWidgets.QLabel("Subtitles Size (SUP / 3D Scale)")
+        lbl_sub_title.setStyleSheet("color: #F1F5F9; font-family: 'Segoe UI'; font-size: 13px; font-weight: 700; background: transparent; border: none;")
+        sub_lay.addWidget(lbl_sub_title)
+
+        lbl_sub_desc = QtWidgets.QLabel("Live resize for Blu-ray SUP/PGS & text subtitles (also in Playback Quick Settings)")
+        lbl_sub_desc.setStyleSheet("color: #94A3B8; font-family: 'Segoe UI'; font-size: 12px; background: transparent; border: none;")
+        sub_lay.addWidget(lbl_sub_desc)
+        sub_lay.addStretch(1)
+
+        btn_sub_style = (
+            "QPushButton { background-color: rgba(24, 34, 50, 220); color: #E2E8F0; border: 1px solid rgba(255,255,255,28);"
+            " border-radius: 8px; padding: 6px 14px; font-family: 'Segoe UI'; font-size: 12px; font-weight: 700; }"
+            "QPushButton:hover { border-color: #7DD3FC; color: #FFFFFF; }"
+        )
+        btn_sub_minus = QtWidgets.QPushButton("−10%")
+        btn_sub_minus.setCursor(QtCore.Qt.PointingHandCursor)
+        btn_sub_minus.setStyleSheet(btn_sub_style)
+        btn_sub_minus.clicked.connect(lambda: self._adjust_sub_scale(-10))
+        sub_lay.addWidget(btn_sub_minus)
+
+        self.btn_sub_scale_val = QtWidgets.QPushButton(f"{self.config.sub_scale}%")
+        self.btn_sub_scale_val.setCursor(QtCore.Qt.PointingHandCursor)
+        self.btn_sub_scale_val.setStyleSheet(
+            "QPushButton { background-color: rgba(14, 62, 92, 235); color: #E0F2FE; border: 1.5px solid #38BDF8;"
+            " border-radius: 8px; padding: 6px 16px; font-family: 'Segoe UI'; font-size: 12px; font-weight: 800; }"
+        )
+        self.btn_sub_scale_val.clicked.connect(lambda: self._set_sub_scale(100))
+        sub_lay.addWidget(self.btn_sub_scale_val)
+
+        btn_sub_plus = QtWidgets.QPushButton("+10%")
+        btn_sub_plus.setCursor(QtCore.Qt.PointingHandCursor)
+        btn_sub_plus.setStyleSheet(btn_sub_style)
+        btn_sub_plus.clicked.connect(lambda: self._adjust_sub_scale(10))
+        sub_lay.addWidget(btn_sub_plus)
+
+        outer.addWidget(card_sub)
+
         # Info note
         info = QtWidgets.QLabel(
             "Auto-3D UI: Launches in 2D UI. Playing an MVC 3D movie automatically activates 3D UI matching your chosen output format "
@@ -669,6 +716,14 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         if self.items and 0 <= self.selected_idx < len(self.items):
             self._update_hero(self.items[self.selected_idx])
 
+    def _adjust_sub_scale(self, delta: int):
+        self._set_sub_scale(self.config.sub_scale + delta)
+
+    def _set_sub_scale(self, scale_pct: int):
+        self.config.sub_scale = scale_pct
+        self.btn_sub_scale_val.setText(f"{self.config.sub_scale}%")
+        self.subScaleChanged.emit(self.config.sub_scale)
+
     # ── TAB NAVIGATION & LIBRARY LOADING ────────────────────────────────────
 
     def switch_tab(self, key: str):
@@ -690,6 +745,7 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
             self.chk_passthrough.setChecked(self.config.passthrough)
             self.chk_swap_eyes.setChecked(self.config.swap_eyes)
             self.chk_bd_menu.setChecked(self.config.bd_iso_menu)
+            self.btn_sub_scale_val.setText(f"{self.config.sub_scale}%")
             self.stack.setCurrentWidget(self.page_settings)
 
     def _rebuild_folders_list(self):
