@@ -1,0 +1,40 @@
+From ff16f8ceb55998255b74063af8a444442530531b Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Fri, 4 Dec 2026 16:09:51 +0800
+Subject: [PATCH] VLC4MVC: publish VLC4MVC_ACTIVE and VLC4MVC_ACTIVE_MODE env
+ vars for Auto-3D UI
+
+---
+ modules/codec/vlc4mvc.c | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index bbeebc2fc9..eef532e038 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -1468,6 +1468,14 @@ static int OpenDecoder(vlc_object_t *p_this)
+     HwInit(p_dec);
+ #endif
+ 
++#ifdef __ANDROID__
++    {
++        char mode_buf[8];
++        snprintf(mode_buf, sizeof(mode_buf), "%d", p_sys->i_output_mode);
++        setenv("VLC4MVC_ACTIVE_MODE", mode_buf, 1);
++        setenv("VLC4MVC_ACTIVE", (p_sys->i_output_mode >= 0 && p_sys->i_output_mode <= 5) ? "1" : "0", 1);
++    }
++#endif
+     msg_Info(p_dec, "VLC4MVC stereoscopic decoder activated (3D mode: %d, hw_base: %s)",
+              p_sys->i_output_mode,
+ #ifdef __ANDROID__
+@@ -1495,6 +1503,7 @@ static void CloseDecoder(vlc_object_t *p_this)
+                      (unsigned long long)p_sys->hw_injected_cnt,
+                      (unsigned long long)p_sys->hw_fallback_cnt);
+         HwDestroy(p_dec);
++        setenv("VLC4MVC_ACTIVE", "0", 1);
+ #endif
+         if (p_sys->decoder)
+             edge264mvc_close(&p_sys->decoder);
+-- 
+2.43.0
+

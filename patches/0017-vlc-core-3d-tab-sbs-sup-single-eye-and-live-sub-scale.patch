@@ -1,0 +1,334 @@
+From b8f0ca0a6310d35979a4c8a48846e293f93c2799 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Wed, 9 Dec 2026 18:52:26 +0800
+Subject: [PATCH] VLC4MVC: fix 3D TAB/SBS SUP subtitle single-eye scaling and
+ add live VLC4MVC_SUB_SCALE resize
+
+---
+ src/video_output/vout_subpictures.c | 219 ++++++++++++++++++++++------
+ 1 file changed, 173 insertions(+), 46 deletions(-)
+
+diff --git a/src/video_output/vout_subpictures.c b/src/video_output/vout_subpictures.c
+index d1c064f4d5..b9a4f000a2 100644
+--- a/src/video_output/vout_subpictures.c
++++ b/src/video_output/vout_subpictures.c
+@@ -999,7 +999,42 @@ exit:
+     }
+ }
+ 
+-static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, const video_format_t *fmt_dst)
++static int VLC4MVC_GetSubScale(spu_t *spu)
++{
++    const char *env_scale = getenv("VLC4MVC_SUB_SCALE");
++    if (env_scale && env_scale[0] != '\0')
++    {
++        int val = atoi(env_scale);
++        if (val >= 20 && val <= 300)
++            return val;
++    }
++    int val = var_InheritInteger(spu, "vlc4mvc-sub-scale");
++    if (val >= 20 && val <= 300)
++        return val;
++    return 100;
++}
++
++static void VLC4MVC_DetectStereoLayout(const video_format_t *fmt_dst,
++                                       const video_format_t *fmt_src,
++                                       bool *out_is_sbs, bool *out_is_tb)
++{
++    int canvas_w = fmt_dst->i_visible_width;
++    int canvas_h = fmt_dst->i_visible_height;
++    video_multiview_mode_t mv_dst = fmt_dst->multiview_mode;
++    video_multiview_mode_t mv_src = fmt_src ? fmt_src->multiview_mode : MULTIVIEW_2D;
++
++    *out_is_sbs = (mv_dst == MULTIVIEW_STEREO_SBS) ||
++                  (mv_src == MULTIVIEW_STEREO_SBS) ||
++                  (mv_dst == MULTIVIEW_2D && canvas_w > 1920 && canvas_h <= 1080);
++    *out_is_tb  = !(*out_is_sbs) &&
++                  ((mv_dst == MULTIVIEW_STEREO_TB) ||
++                   (mv_src == MULTIVIEW_STEREO_TB) ||
++                   (mv_dst == MULTIVIEW_2D && canvas_h > 1080 && canvas_w <= 1920));
++}
++
++static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output,
++                                           const video_format_t *fmt_dst,
++                                           const video_format_t *fmt_src)
+ {
+     if (!output || !output->p_region)
+         return;
+@@ -1008,32 +1043,19 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+     int parallax = var_InheritInteger(spu, "vlc4mvc-sub-depth");
+     if (parallax <= 0)
+         parallax = 8; // Default 3D parallax offset in pixels
++    if (var_InheritBool(spu, "vlc4mvc-swap-eyes"))
++        parallax = -parallax;
+ 
+     int canvas_w = fmt_dst->i_visible_width;
+     int canvas_h = fmt_dst->i_visible_height;
+ 
+-    bool is_sbs = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_SBS) ||
+-                  (fmt_dst->multiview_mode == MULTIVIEW_2D && canvas_w > 1920 && canvas_h <= 1080);
+-    bool is_tb  = (fmt_dst->multiview_mode == MULTIVIEW_STEREO_TB) ||
+-                  (fmt_dst->multiview_mode == MULTIVIEW_2D && canvas_h > 1080 && canvas_w <= 1920);
++    bool is_sbs = false, is_tb = false;
++    VLC4MVC_DetectStereoLayout(fmt_dst, fmt_src, &is_sbs, &is_tb);
+ 
+-    int sub_scale = var_InheritInteger(spu, "vlc4mvc-sub-scale");
+     int view_w = is_sbs ? (canvas_w / 2) : canvas_w;
+     int view_h = is_tb  ? (canvas_h / 2) : canvas_h;
+ 
+-    // Re-center horizontally if bitmap subtitles were scaled
+-    if (sub_scale > 20 && sub_scale < 300 && sub_scale != 100)
+-    {
+-        for (subpicture_region_t *r = output->p_region; r != NULL; r = r->p_next)
+-        {
+-            if (r->fmt.i_visible_width > 0 && r->fmt.i_visible_width < (unsigned)view_w)
+-            {
+-                r->i_x = (view_w - (int)r->fmt.i_visible_width) / 2;
+-            }
+-        }
+-    }
+-
+-    // CIH 2.39:1 active picture clamp
++    // CIH 2.39:1 active picture clamp (within single eye)
+     if (screen_ar == 1)
+     {
+         int active_h = (int)((double)view_w / 2.39);
+@@ -1044,7 +1066,7 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+             int max_y = view_h - bar_h - 20; // 20px margin inside active video
+             for (subpicture_region_t *r = output->p_region; r != NULL; r = r->p_next)
+             {
+-                int r_h = r->fmt.i_visible_height ? r->fmt.i_visible_height : 60;
++                int r_h = r->fmt.i_visible_height ? (int)r->fmt.i_visible_height : 60;
+                 if (r->i_y + r_h > max_y)
+                 {
+                     r->i_y = max_y - r_h;
+@@ -1069,13 +1091,23 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+ 
+         for (subpicture_region_t *r = orig_head; r != NULL; r = r->p_next)
+         {
+-            r->i_x -= parallax;
+-            if (r->i_x < 0) r->i_x = 0;
++            int r_w = (int)r->fmt.i_visible_width;
++            int base_x = r->i_x;
++
++            int left_x = base_x - parallax;
++            if (left_x < 0) left_x = 0;
++            if (left_x + r_w > eye_w) left_x = eye_w - r_w;
++            if (left_x < 0) left_x = 0;
++            r->i_x = left_x;
+ 
+             subpicture_region_t *copy = subpicture_region_Copy(r);
+             if (copy)
+             {
+-                copy->i_x = r->i_x + eye_w + 2 * parallax;
++                int right_x = eye_w + base_x + parallax;
++                if (right_x < eye_w) right_x = eye_w;
++                if (right_x + r_w > canvas_w) right_x = canvas_w - r_w;
++                if (right_x < eye_w) right_x = eye_w;
++                copy->i_x = right_x;
+                 copy->p_next = NULL;
+                 *copy_tail = copy;
+                 copy_tail = &copy->p_next;
+@@ -1095,13 +1127,32 @@ static void VLC4MVC_PostProcessSubpictures(spu_t *spu, subpicture_t *output, con
+ 
+         for (subpicture_region_t *r = orig_head; r != NULL; r = r->p_next)
+         {
+-            r->i_x -= parallax;
++            int r_w = (int)r->fmt.i_visible_width;
++            int r_h = (int)r->fmt.i_visible_height;
++            int base_x = r->i_x;
++            int base_y = r->i_y;
++
++            /* Guarantee top (Left) eye region stays strictly inside [0 .. eye_h] */
++            if (base_y < 0) base_y = 0;
++            if (base_y + r_h > eye_h) base_y = eye_h - r_h;
++            if (base_y < 0) base_y = 0;
++
++            int top_x = base_x - parallax;
++            if (top_x < 0) top_x = 0;
++            if (top_x + r_w > canvas_w) top_x = canvas_w - r_w;
++            if (top_x < 0) top_x = 0;
++            r->i_x = top_x;
++            r->i_y = base_y;
+ 
+             subpicture_region_t *copy = subpicture_region_Copy(r);
+             if (copy)
+             {
+-                copy->i_x = r->i_x + 2 * parallax;
+-                copy->i_y = r->i_y + eye_h;
++                int bot_x = base_x + parallax;
++                if (bot_x < 0) bot_x = 0;
++                if (bot_x + r_w > canvas_w) bot_x = canvas_w - r_w;
++                if (bot_x < 0) bot_x = 0;
++                copy->i_x = bot_x;
++                copy->i_y = base_y + eye_h;
+                 copy->p_next = NULL;
+                 *copy_tail = copy;
+                 copy_tail = &copy->p_next;
+@@ -1142,11 +1193,23 @@ static subpicture_t *SpuRenderSubpictures(spu_t *spu,
+     if (region_count <= 0)
+         return NULL;
+ 
++    bool is_sbs = false, is_tb = false;
++    VLC4MVC_DetectStereoLayout(fmt_dst, fmt_src, &is_sbs, &is_tb);
++    const int eye_w = is_sbs ? (fmt_dst->i_visible_width / 2) : fmt_dst->i_visible_width;
++    const int eye_h = is_tb  ? (fmt_dst->i_visible_height / 2) : fmt_dst->i_visible_height;
++    video_format_t fmt_eye = *fmt_dst;
++    fmt_eye.i_visible_width  = eye_w;
++    fmt_eye.i_visible_height = eye_h;
++    fmt_eye.i_width          = eye_w;
++    fmt_eye.i_height         = eye_h;
++
++    const int live_sub_scale = VLC4MVC_GetSubScale(spu);
++
+     /* Create the output subpicture */
+     subpicture_t *output = subpicture_New(NULL);
+     if (!output)
+         return NULL;
+-    output->i_order = pp_subpicture[i_subpicture - 1]->i_order;
++    output->i_order = pp_subpicture[i_subpicture - 1]->i_order ^ ((int64_t)live_sub_scale << 40);
+     output->i_original_picture_width  = fmt_dst->i_visible_width;
+     output->i_original_picture_height = fmt_dst->i_visible_height;
+     subpicture_region_t **output_last_ptr = &output->p_region;
+@@ -1179,8 +1242,20 @@ static subpicture_t *SpuRenderSubpictures(spu_t *spu,
+             else
+                 msg_Warn(spu, "original picture size is undefined");
+ 
+-            subpic->i_original_picture_width  = fmt_src->i_visible_width;
+-            subpic->i_original_picture_height = fmt_src->i_visible_height;
++            if (is_sbs) {
++                subpic->i_original_picture_width  = (fmt_src->i_visible_width > 1920)
++                                                    ? (fmt_src->i_visible_width / 2)
++                                                    : fmt_src->i_visible_width;
++                subpic->i_original_picture_height = fmt_src->i_visible_height;
++            } else if (is_tb) {
++                subpic->i_original_picture_width  = fmt_src->i_visible_width;
++                subpic->i_original_picture_height = (fmt_src->i_visible_height > 1080)
++                                                    ? (fmt_src->i_visible_height / 2)
++                                                    : fmt_src->i_visible_height;
++            } else {
++                subpic->i_original_picture_width  = fmt_src->i_visible_width;
++                subpic->i_original_picture_height = fmt_src->i_visible_height;
++            }
+         }
+ 
+         if (sys->text) {
+@@ -1212,22 +1287,43 @@ static subpicture_t *SpuRenderSubpictures(spu_t *spu,
+                             i_sar_num, i_sar_den, 65536);
+             }
+ 
+-            /* Compute scaling from original size to destination size
+-             * FIXME The current scaling ensure that the heights match, the width being
+-             * cropped.
++            /* Compute base scaling from original subtitle canvas to single eye (or full 2D frame).
++             * In 3D SBS/TAB, each eye holds a full 16:9 picture that the 3D display stretches back
++             * to full screen, so mapping original subtitle coordinates directly to (eye_w x eye_h)
++             * preserves exact aspect ratio and keeps the Left eye inside [0..eye_w, 0..eye_h].
+              */
+-            spu_scale_t scale = spu_scale_createq((int64_t)fmt_dst->i_visible_height                 * fmt_dst->i_sar_den * region_fmt.i_sar_num,
+-                                                  (int64_t)subpic->i_original_picture_height * fmt_dst->i_sar_num * region_fmt.i_sar_den,
+-                                                  fmt_dst->i_visible_height,
+-                                                  subpic->i_original_picture_height);
++            spu_scale_t base_scale;
++            if (is_sbs || is_tb) {
++                base_scale = spu_scale_createq(eye_w, subpic->i_original_picture_width,
++                                               eye_h, subpic->i_original_picture_height);
++            } else {
++                base_scale = spu_scale_createq((int64_t)fmt_dst->i_visible_height                 * fmt_dst->i_sar_den * region_fmt.i_sar_num,
++                                               (int64_t)subpic->i_original_picture_height * fmt_dst->i_sar_num * region_fmt.i_sar_den,
++                                               fmt_dst->i_visible_height,
++                                               subpic->i_original_picture_height);
++            }
+ 
+-            if (subpic->b_subtitle && region->fmt.i_chroma != VLC_CODEC_TEXT)
++            spu_scale_t scale = base_scale;
++            if (subpic->b_subtitle && live_sub_scale != 100)
+             {
+-                int sub_scale = var_InheritInteger(spu, "vlc4mvc-sub-scale");
+-                if (sub_scale >= 20 && sub_scale <= 300 && sub_scale != 100)
++                scale.w = (scale.w * live_sub_scale) / 100;
++                scale.h = (scale.h * live_sub_scale) / 100;
++
++                /* Prevent oversized scaled bitmaps from exceeding a single eye */
++                if (region->fmt.i_chroma != VLC_CODEC_TEXT &&
++                    region->fmt.i_visible_width > 0 && region->fmt.i_visible_height > 0)
+                 {
+-                    scale.w = (scale.w * sub_scale) / 100;
+-                    scale.h = (scale.h * sub_scale) / 100;
++                    int scaled_w = spu_scale_w(region->fmt.i_visible_width, scale);
++                    int scaled_h = spu_scale_h(region->fmt.i_visible_height, scale);
++                    if (scaled_w > eye_w && scaled_w > 0) {
++                        scale.w = (int)((int64_t)scale.w * eye_w / scaled_w);
++                        scale.h = (int)((int64_t)scale.h * eye_w / scaled_w);
++                        scaled_h = spu_scale_h(region->fmt.i_visible_height, scale);
++                    }
++                    if (scaled_h > eye_h && scaled_h > 0) {
++                        scale.w = (int)((int64_t)scale.w * eye_h / scaled_h);
++                        scale.h = (int)((int64_t)scale.h * eye_h / scaled_h);
++                    }
+                 }
+             }
+ 
+@@ -1235,14 +1331,45 @@ static subpicture_t *SpuRenderSubpictures(spu_t *spu,
+             if (scale.w <= 0 || scale.h <= 0)
+                 continue;
+ 
+-            /* */
++            /* Render into single-eye bounds so Left eye never overflows into Right eye */
+             SpuRenderRegion(spu, output_last_ptr, &area,
+                             subpic, region, scale,
+-                            chroma_list, fmt_dst,
++                            chroma_list, (is_sbs || is_tb) ? &fmt_eye : fmt_dst,
+                             subtitle_area, subtitle_area_count,
+                             subpic->b_subtitle ? render_subtitle_date : render_osd_date);
+-            if (*output_last_ptr)
+-                output_last_ptr = &(*output_last_ptr)->p_next;
++            if (*output_last_ptr) {
++                subpicture_region_t *dst = *output_last_ptr;
++                if (subpic->b_subtitle && live_sub_scale != 100 &&
++                    area.width > 0 && area.height > 0)
++                {
++                    /* Re-anchor scaled subtitle around its 100% horizontal center and
++                     * bottom (or top) edge so resizing never jumps it toward screen center. */
++                    int base_x = spu_scale_w(area.x, base_scale);
++                    int base_y = spu_scale_h(area.y, base_scale);
++                    int base_w = spu_scale_w(area.width, base_scale);
++                    int base_h = spu_scale_h(area.height, base_scale);
++                    int dst_w  = (int)dst->fmt.i_visible_width;
++                    int dst_h  = (int)dst->fmt.i_visible_height;
++
++                    int new_x = base_x + (base_w - dst_w) / 2;
++                    int new_y;
++                    if (base_y + base_h / 2 >= eye_h / 2) {
++                        int dist_from_bottom = subpic->i_original_picture_height - area.y;
++                        new_y = eye_h - spu_scale_h(dist_from_bottom, scale) - sys->margin;
++                    } else {
++                        new_y = spu_scale_h(area.y, scale) - sys->margin;
++                    }
++
++                    if (new_x + dst_w > eye_w) new_x = eye_w - dst_w;
++                    if (new_x < 0) new_x = 0;
++                    if (new_y + dst_h > eye_h) new_y = eye_h - dst_h;
++                    if (new_y < 0) new_y = 0;
++
++                    dst->i_x = new_x;
++                    dst->i_y = new_y;
++                }
++                output_last_ptr = &dst->p_next;
++            }
+ 
+             if (subpic->b_subtitle) {
+                 area = spu_area_unscaled(area, scale);
+@@ -1262,7 +1389,7 @@ static subpicture_t *SpuRenderSubpictures(spu_t *spu,
+     if (subtitle_area != subtitle_area_buffer)
+         free(subtitle_area);
+ 
+-    VLC4MVC_PostProcessSubpictures(spu, output, fmt_dst);
++    VLC4MVC_PostProcessSubpictures(spu, output, fmt_dst, fmt_src);
+ 
+     return output;
+ }
+-- 
+2.43.0
+
