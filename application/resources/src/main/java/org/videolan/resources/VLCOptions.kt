@@ -340,8 +340,9 @@ object VLCOptions {
             media.addOption(":sout-chromecast-audio-passthrough=" + prefs.getBoolean(KEY_CASTING_PASSTHROUGH, true))
             media.addOption(":sout-chromecast-conversion-quality=" + prefs.getString(KEY_CASTING_QUALITY, "2")!!)
         }
-        // For audio-only files, decode to PCM so vlc4mvc_viz FFT visualizer receives samples
-        // (video files keep HDMI Atmos/TrueHD/DTS-HD bitstream passthrough untouched).
+        // For standalone audio files (including Dolby TrueHD Atmos .mka with embedded MJPEG art),
+        // suppress embedded cover-art video tracks (:no-video) while preserving full HDMI bitstream
+        // passthrough (Atmos/TrueHD/DTS-HD). PCM formats (FLAC/MP3/WAV/AAC/DSF) still feed vlc4mvc_viz.
         val uriLower = (media.uri?.path ?: media.uri?.toString() ?: "").lowercase()
         val isAudioExt = uriLower.endsWith(".mp3") || uriLower.endsWith(".flac") || uriLower.endsWith(".wav") ||
             uriLower.endsWith(".m4a") || uriLower.endsWith(".aac") || uriLower.endsWith(".ogg") ||
@@ -350,8 +351,8 @@ object VLCOptions {
             uriLower.endsWith(".dsf") || uriLower.endsWith(".dff") || uriLower.endsWith(".wv") ||
             uriLower.endsWith(".mka") || uriLower.endsWith(".ac3") || uriLower.endsWith(".dts") ||
             uriLower.endsWith(".eac3") || uriLower.endsWith(".thd") || uriLower.endsWith(".pcm")
-        if (noVideo || isAudioExt) {
-            media.addOption(":no-spdif")
+        if (isAudioExt) {
+            media.addOption(":no-video")
         }
         if (prefs.getBoolean("vlc4mvc_swap_eyes", false)) media.addOption(":vlc4mvc-swap-eyes")
         else media.addOption(":no-vlc4mvc-swap-eyes")

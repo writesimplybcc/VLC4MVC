@@ -119,6 +119,12 @@ class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
             ObsidianVisualizerView.Style.SPECTRUM
         }
         updateVizLabel()
+        visualizerView.onBitstreamModeChanged = { bitstream ->
+            runOnUiThread {
+                albumCoverView.visibility = if (bitstream) View.GONE else View.VISIBLE
+                updateVizLabel()
+            }
+        }
 
         model = ViewModelProvider(this)[PlaylistModel::class.java]
         queueAdapter = QueueAdapter { index ->
@@ -217,32 +223,53 @@ class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
 
         val mw = model.currentMediaWrapper
         lifecycleScope.launch {
-            if (model.switchToVideo()) {
+            val decodedUri = mw?.uri?.let { Uri.decode(it.toString()) } ?: ""
+            val ext = mw?.uri?.path?.substringAfterLast('.', "")?.uppercase()
+                ?.takeIf { it.length in 2..5 } ?: "AUDIO"
+            val isAudioTrack = mw == null || mw.type == MediaWrapper.TYPE_AUDIO ||
+                ext.lowercase() in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff", "aif", "ape", "dsf", "dff", "wv", "mka", "ac3", "dts", "eac3", "thd", "pcm")
+            if (!isAudioTrack && model.switchToVideo()) {
                 finish()
                 return@launch
             }
             val displayTitle = state.title?.takeIf { it.isNotBlank() }
                 ?: mw?.title?.takeIf { it.isNotBlank() }
                 ?: "Audio Track"
+            val folderName = decodedUri.substringBeforeLast("/", "").substringAfterLast("/", "")
             val displayArtist = state.artist?.takeIf { it.isNotBlank() }
-                ?: mw?.uri?.let { uri ->
-                    val decoded = Uri.decode(uri.toString())
-                    decoded.substringBeforeLast("/", "").substringAfterLast("/", "")
-                }?.takeIf { it.isNotBlank() }
+                ?: folderName.takeIf { it.isNotBlank() }
                 ?: "Obsidian Audio"
 
             titleView.text = displayTitle
             artistView.text = displayArtist
 
-            val ext = mw?.uri?.path?.substringAfterLast('.', "")?.uppercase()
-                ?.takeIf { it.length in 2..5 } ?: "AUDIO"
-            formatMetaView.text = if (state.playing) "$ext  ·  PLAYING" else "$ext  ·  PAUSED"
+            val upperHint = "$displayTitle $folderName $ext".uppercase()
+            val codecTag = when {
+                upperHint.contains("ATMOS") && upperHint.contains("TRUEHD") -> "DOLBY TRUEHD ATMOS"
+                upperHint.contains("TRUEHD") -> "DOLBY TRUEHD"
+                upperHint.contains("ATMOS") -> "DOLBY ATMOS"
+                upperHint.contains("DTS-HD") || upperHint.contains("DTSHD") -> "DTS-HD MA"
+                upperHint.contains("DTS") -> "DTS"
+                upperHint.contains("EAC3") || upperHint.contains("DD+") -> "DOLBY DIGITAL+"
+                upperHint.contains("AC3") -> "DOLBY DIGITAL"
+                else -> ext
+            }
+            visualizerView.bitstreamLabel = "HDMI BITSTREAM PASSTHROUGH  ·  $codecTag"
+            formatMetaView.text = if (visualizerView.isBitstreamActive) {
+                "$codecTag  ·  BITSTREAM"
+            } else if (state.playing) {
+                "$codecTag  ·  PLAYING"
+            } else {
+                "$codecTag  ·  PAUSED"
+            }
 
             updateCurrentTrackHighlight()
 
-            if (mw != null && currentCoverArt != mw.artworkMrl) {
-                currentCoverArt = mw.artworkMrl
-                updateCoverArt()
+            val artKey = mw?.artworkMrl ?: mw?.uri?.toString()
+            if (mw != null && currentCoverArt != artKey) {
+                currentCoverArt = artKey
+                visualizerView.resetStreamState()
+                updateCoverArt(mw.artworkMrl)
             }
         }
     }
@@ -265,22 +292,24 @@ class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
         }
     }
 
-    private fun updateCoverArt() {
-        val art = currentCoverArt
-        if (art.isNullOrBlank()) {
+    private fun updateCoverArt(artMrl: String?) {
+        if (artMrl.isNullOrBlank()) {
             albumCoverView.setImageResource(R.drawable.ic_song_big)
             backdropView.setImageDrawable(null)
+            visualizerView.coverBitmap = null
             return
         }
         lifecycleScope.launch {
             val cover = withContext(Dispatchers.IO) {
-                try { AudioUtil.readCoverBitmap(Uri.decode(art), 512) } catch (_: Throwable) { null }
+                try { AudioUtil.readCoverBitmap(Uri.decode(artMrl), 512) } catch (_: Throwable) { null }
             }
             if (cover == null) {
                 albumCoverView.setImageResource(R.drawable.ic_song_big)
                 backdropView.setImageDrawable(null)
+                visualizerView.coverBitmap = null
             } else {
                 albumCoverView.setImageBitmap(cover)
+                visualizerView.coverBitmap = cover
                 try {
                     UiTools.blurView(backdropView, cover, 15F, Color.argb(140, 7, 10, 16))
                 } catch (_: Throwable) {
@@ -297,6 +326,11 @@ class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
     }
 
     private fun updateVizLabel() {
+        if (visualizerView.isBitstreamActive) {
+            btnVizTop.text = "✦  Bitstream"
+            btnVizTop.setTextColor(Color.parseColor("#38BDF8"))
+            return
+        }
         val st = visualizerView.style
         btnVizTop.text = if (st == ObsidianVisualizerView.Style.OFF) "✦  Viz: Off" else "✦  ${st.label}"
         btnVizTop.setTextColor(if (st == ObsidianVisualizerView.Style.OFF) Color.parseColor("#94A3B8") else Color.parseColor("#38BDF8"))

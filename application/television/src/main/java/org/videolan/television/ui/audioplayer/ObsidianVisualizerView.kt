@@ -1,14 +1,17 @@
 package org.videolan.television.ui.audioplayer
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.RadialGradient
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
+import android.graphics.Typeface
 import android.util.AttributeSet
 import android.view.View
 import org.videolan.libvlc.LibVLC
@@ -20,8 +23,11 @@ import kotlin.math.sin
 
 /**
  * 60fps real-time Obsidian Cinema FFT Audio Visualizer for Android TV.
- * Reads live decoded PCM FFT spectrum + waveform + energy levels directly from
- * the native libvlc vlc4mvc_viz plugin via JNI (zero latency, no mic permissions).
+ * - For PCM tracks (FLAC, MP3, WAV, AAC, DSF, etc.): renders live 48-band Spectrum,
+ *   64-pt Waveform, or Orbital FFT from native libvlc vlc4mvc_viz via JNI.
+ * - For HDMI Bitstream Passthrough tracks (Dolby TrueHD Atmos / DTS-HD MA .mka):
+ *   automatically renders the centered album art centerpiece with a slow-breathing
+ *   cyan/indigo aura and an HDMI BITSTREAM PASSTHROUGH status pill.
  */
 class ObsidianVisualizerView @JvmOverloads constructor(
     context: Context,
@@ -47,8 +53,40 @@ class ObsidianVisualizerView @JvmOverloads constructor(
     var isPlayingAudio: Boolean = false
         set(value) {
             field = value
+            if (!value) staleFrames = 0
             if (value && isAttachedToWindow) postInvalidateOnAnimation()
         }
+
+    var coverBitmap: Bitmap? = null
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var bitstreamLabel: String = "HDMI BITSTREAM PASSTHROUGH"
+        set(value) {
+            field = value
+            invalidate()
+        }
+
+    var onBitstreamModeChanged: ((Boolean) -> Unit)? = null
+
+    var isBitstreamActive: Boolean = false
+        private set
+
+    fun resetStreamState() {
+        lastSeq = -1
+        staleFrames = 0
+        setBitstreamActive(false)
+        invalidate()
+    }
+
+    private fun setBitstreamActive(active: Boolean) {
+        if (isBitstreamActive != active) {
+            isBitstreamActive = active
+            onBitstreamModeChanged?.invoke(active)
+        }
+    }
 
     private val rawBands = FloatArray(BAND_COUNT)
     private val rawWave = FloatArray(WAVE_COUNT)
@@ -101,8 +139,41 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         style = Paint.Style.STROKE
         strokeWidth = 2.5f
     }
+    private val artPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+    private val artBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(15, 23, 42)
+        style = Paint.Style.FILL
+    }
+    private val artBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(105, 125, 211, 252)
+        style = Paint.Style.STROKE
+        strokeWidth = 2.0f
+    }
+    private val pillBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(195, 12, 42, 66)
+        style = Paint.Style.FILL
+    }
+    private val pillBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(155, 56, 189, 248)
+        style = Paint.Style.STROKE
+        strokeWidth = 1.6f
+    }
+    private val pillTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(125, 211, 252)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val noteTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.rgb(125, 211, 252)
+        typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
 
     private val barRect = RectF()
+    private val artRect = RectF()
+    private val artSrcRect = Rect()
+    private val artClipPath = Path()
+    private val pillRect = RectF()
     private val wavePath = Path()
     private val fillPath = Path()
     private var cachedW = 0
@@ -119,10 +190,10 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         barShader = LinearGradient(
             0f, horizon, 0f, h * 0.14f,
             intArrayOf(
-                Color.rgb(14, 165, 233),  // sky-500
-                Color.rgb(56, 189, 248),  // sky-400
-                Color.rgb(129, 140, 248), // indigo-400
-                Color.rgb(245, 158, 11)   // amber-500 peaks
+                Color.rgb(14, 165, 233),
+                Color.rgb(56, 189, 248),
+                Color.rgb(129, 140, 248),
+                Color.rgb(245, 158, 11)
             ),
             floatArrayOf(0f, 0.45f, 0.78f, 1f),
             Shader.TileMode.CLAMP
@@ -145,7 +216,7 @@ class ObsidianVisualizerView @JvmOverloads constructor(
     }
 
     private fun pollAudio() {
-        val seq = if (nativeReady && style != Style.OFF) {
+        val seq = if (nativeReady) {
             try {
                 nativeGetVizSnapshot(rawBands, rawWave, rawLevels)
             } catch (_: Throwable) {
@@ -159,12 +230,18 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         if (fresh) {
             lastSeq = seq
             staleFrames = 0
-        } else {
+            setBitstreamActive(false)
+        } else if (isPlayingAudio) {
             staleFrames++
+            if (staleFrames >= 32) {
+                setBitstreamActive(true)
+            }
+        } else {
+            staleFrames = 0
         }
 
-        val active = isPlayingAudio && seq > 0 && staleFrames < 18
-        if (active) {
+        val activePcm = isPlayingAudio && seq > 0 && !isBitstreamActive && staleFrames < 20
+        if (activePcm) {
             val targetBass = rawLevels[1].coerceIn(0f, 1.2f)
             val targetRms = rawLevels[0].coerceIn(0f, 1.2f)
             smoothBass += (targetBass - smoothBass) * 0.28f
@@ -194,7 +271,7 @@ class ObsidianVisualizerView @JvmOverloads constructor(
             for (i in 0 until WAVE_COUNT) {
                 dispWave[i] *= 0.84f
             }
-            phase += 0.008f
+            phase += if (isBitstreamActive && isPlayingAudio) 0.022f else 0.008f
         }
     }
 
@@ -207,11 +284,9 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         ensureShaders(w, h)
         pollAudio()
 
-        // Deep Obsidian backdrop
         bgPaint.color = Color.rgb(10, 15, 25)
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), bgPaint)
 
-        // Subtle reactive ambient glow
         val glowRadius = max(w, h) * (0.38f + smoothBass * 0.24f)
         val glowAlpha = (28 + (smoothBass * 68f).toInt()).coerceIn(18, 110)
         glowPaint.shader = RadialGradient(
@@ -226,18 +301,87 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         )
         canvas.drawRect(0f, 0f, w.toFloat(), h.toFloat(), glowPaint)
 
-        when (style) {
-            Style.SPECTRUM -> drawSpectrum(canvas, w.toFloat(), h.toFloat())
-            Style.WAVEFORM -> drawWaveform(canvas, w.toFloat(), h.toFloat())
-            Style.ORBITAL -> drawOrbital(canvas, w.toFloat(), h.toFloat())
-            Style.OFF -> drawMinimalIdle(canvas, w.toFloat(), h.toFloat())
+        if (isBitstreamActive) {
+            drawBitstreamCenterpiece(canvas, w.toFloat(), h.toFloat())
+        } else {
+            when (style) {
+                Style.SPECTRUM -> drawSpectrum(canvas, w.toFloat(), h.toFloat())
+                Style.WAVEFORM -> drawWaveform(canvas, w.toFloat(), h.toFloat())
+                Style.ORBITAL -> drawOrbital(canvas, w.toFloat(), h.toFloat())
+                Style.OFF -> drawMinimalIdle(canvas, w.toFloat(), h.toFloat())
+            }
         }
 
-        // Keep animating while attached and either playing or decaying
         val stillDecaying = smoothRms > 0.005f || peakBands.any { it > 0.005f }
-        if (isAttachedToWindow && style != Style.OFF && (isPlayingAudio || stillDecaying)) {
+        if (isAttachedToWindow && (isPlayingAudio || stillDecaying) && (isBitstreamActive || style != Style.OFF)) {
             postInvalidateOnAnimation()
         }
+    }
+
+    private fun drawBitstreamCenterpiece(canvas: Canvas, w: Float, h: Float) {
+        val cx = w * 0.5f
+        val topReserve = h * 0.22f
+        val bottomReserve = h * 0.16f
+        val availH = max(120f, h - topReserve - bottomReserve)
+        val artSize = min(w * 0.44f, availH * 0.80f).coerceAtLeast(110f)
+        val cy = topReserve + availH * 0.47f
+
+        // Slow-breathing cyan/indigo circular halo behind album art
+        val pulse = (0.5f + 0.5f * sin(phase)).coerceIn(0f, 1f)
+        val haloR = artSize * (0.72f + pulse * 0.10f)
+        glowPaint.shader = RadialGradient(
+            cx, cy, max(12f, haloR),
+            intArrayOf(
+                Color.argb((72 + (pulse * 48).toInt()), 56, 189, 248),
+                Color.argb((42 + (pulse * 30).toInt()), 99, 102, 241),
+                Color.TRANSPARENT
+            ),
+            floatArrayOf(0f, 0.58f, 1f),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawCircle(cx, cy, haloR, glowPaint)
+
+        // Centered rounded-square album art
+        artRect.set(cx - artSize * 0.5f, cy - artSize * 0.5f, cx + artSize * 0.5f, cy + artSize * 0.5f)
+        val corner = min(22f, artSize * 0.08f)
+        artClipPath.reset()
+        artClipPath.addRoundRect(artRect, corner, corner, Path.Direction.CW)
+
+        canvas.save()
+        canvas.clipPath(artClipPath)
+        val bmp = coverBitmap
+        if (bmp != null && !bmp.isRecycled) {
+            val bw = bmp.width
+            val bh = bmp.height
+            val side = min(bw, bh)
+            val sx = (bw - side) / 2
+            val sy = (bh - side) / 2
+            artSrcRect.set(sx, sy, sx + side, sy + side)
+            canvas.drawBitmap(bmp, artSrcRect, artRect, artPaint)
+        } else {
+            canvas.drawRect(artRect, artBgPaint)
+            noteTextPaint.textSize = artSize * 0.34f
+            val fm = noteTextPaint.fontMetrics
+            val textY = cy - (fm.ascent + fm.descent) * 0.5f
+            canvas.drawText("♪", cx, textY, noteTextPaint)
+        }
+        canvas.restore()
+        canvas.drawRoundRect(artRect, corner, corner, artBorderPaint)
+
+        // Status pill underneath album art
+        val density = resources.displayMetrics.density
+        pillTextPaint.textSize = 11.0f * density
+        val label = bitstreamLabel
+        val textW = pillTextPaint.measureText(label)
+        val pillW = min(w - 32f * density, textW + 28f * density)
+        val pillH = 26f * density
+        val pillTop = min(h - pillH - 12f * density, artRect.bottom + 14f * density)
+        pillRect.set(cx - pillW * 0.5f, pillTop, cx + pillW * 0.5f, pillTop + pillH)
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
+        canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBorderPaint)
+        val pfm = pillTextPaint.fontMetrics
+        val pillTextY = pillRect.centerY() - (pfm.ascent + pfm.descent) * 0.5f
+        canvas.drawText(label, cx, pillTextY, pillTextPaint)
     }
 
     private fun drawSpectrum(canvas: Canvas, w: Float, h: Float) {
@@ -246,12 +390,10 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         val maxBarH = h * 0.58f
         val reflMaxH = h * 0.16f
 
-        // Subtle horizontal reference grid
         for (g in 1..3) {
             val gy = horizon - maxBarH * (g / 3.5f)
             canvas.drawLine(padX, gy, w - padX, gy, gridPaint)
         }
-        // Horizon line
         gridPaint.color = Color.argb(55, 56, 189, 248)
         canvas.drawLine(padX, horizon, w - padX, horizon, gridPaint)
         gridPaint.color = Color.argb(24, 148, 163, 184)
@@ -266,11 +408,9 @@ class ObsidianVisualizerView @JvmOverloads constructor(
             val bh = max(3f, v * maxBarH)
             val x = padX + i * step + (step - barW) * 0.5f
 
-            // Main spectrum bar
             barRect.set(x, horizon - bh, x + barW, horizon)
             canvas.drawRoundRect(barRect, radius, radius, barPaint)
 
-            // Peak-hold cap
             val pv = peakBands[i]
             if (pv > 0.02f) {
                 val py = horizon - pv * maxBarH - 5f
@@ -278,7 +418,6 @@ class ObsidianVisualizerView @JvmOverloads constructor(
                 canvas.drawRoundRect(barRect, 2f, 2f, peakPaint)
             }
 
-            // Mirror floor reflection
             val rh = min(reflMaxH, bh * 0.30f)
             if (rh > 2f) {
                 barRect.set(x, horizon + 2f, x + barW, horizon + 2f + rh)
@@ -292,7 +431,6 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         val midY = h * 0.56f
         val amp = h * 0.32f
 
-        // Center axis
         gridPaint.color = Color.argb(40, 56, 189, 248)
         canvas.drawLine(padX, midY, w - padX, midY, gridPaint)
         gridPaint.color = Color.argb(24, 148, 163, 184)
@@ -333,7 +471,6 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         val baseR = min(w, h) * 0.21f * (1f + smoothBass * 0.22f)
         val maxSpike = min(w, h) * 0.20f
 
-        // Outer & inner halo rings
         orbitalRingPaint.color = Color.argb(65, 56, 189, 248)
         canvas.drawCircle(cx, cy, baseR, orbitalRingPaint)
         orbitalRingPaint.color = Color.argb(40, 129, 140, 248)
@@ -364,7 +501,7 @@ class ObsidianVisualizerView @JvmOverloads constructor(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
-        if (style != Style.OFF) postInvalidateOnAnimation()
+        if (style != Style.OFF || isBitstreamActive) postInvalidateOnAnimation()
     }
 
     companion object {

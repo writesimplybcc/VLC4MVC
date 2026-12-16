@@ -2,13 +2,16 @@
 Obsidian Cinema Audio Player & Real-Time 60fps FFT Dynamic Visualizer for VLC4MVC-PC.
 Driven by live PCM FFT snapshots from libvlc4mvc_viz_plugin.dll (zero mic permission, bit-exact audio).
 """
+import json
 import math
 import os
+import subprocess
+import threading
 from typing import List, Optional
 
 from PySide6 import QtCore, QtGui, QtWidgets
 
-from library_manager import format_ms
+from library_manager import FFMPEG, FFPROBE, format_ms
 
 VIZ_MODES = [
     ("spectrum", "Spectrum"),
@@ -33,6 +36,25 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
         self.is_playing = False
         self.track_title = ""
         self._phase = 0.0
+        self._last_seq = -1
+        self._stale_frames = 0
+        self._bitstream_active = False
+        self._cover_pixmap: Optional[QtGui.QPixmap] = None
+        self._bitstream_label = "HDMI BITSTREAM PASSTHROUGH"
+
+    def set_cover_art(self, pixmap: Optional[QtGui.QPixmap], codec_label: str = ""):
+        self._cover_pixmap = pixmap
+        if codec_label:
+            self._bitstream_label = f"HDMI BITSTREAM PASSTHROUGH  ·  {codec_label}"
+        else:
+            self._bitstream_label = "HDMI BITSTREAM PASSTHROUGH"
+        self.update()
+
+    def reset_stream_state(self):
+        self._last_seq = -1
+        self._stale_frames = 0
+        self._bitstream_active = False
+        self.update()
 
     @property
     def mode_key(self) -> str:
@@ -50,7 +72,25 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
     def update_snapshot(self, snap, playing: bool):
         self.is_playing = playing
         self._phase += 0.045
+        fresh = False
         if snap is not None and playing:
+            bands, wave, levels, seq = snap
+            if seq > 0 and seq != self._last_seq:
+                self._last_seq = seq
+                self._stale_frames = 0
+                self._bitstream_active = False
+                fresh = True
+            else:
+                self._stale_frames += 1
+        elif playing:
+            self._stale_frames += 1
+        else:
+            self._stale_frames = 0
+
+        if playing and self._stale_frames >= 28:
+            self._bitstream_active = True
+
+        if snap is not None and playing and (fresh or not self._bitstream_active):
             bands, wave, levels, _ = snap
             for i in range(48):
                 target = max(0.0, min(1.0, bands[i]))
@@ -64,7 +104,7 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
             for i in range(4):
                 self.levels[i] = self.levels[i] * 0.4 + max(0.0, min(1.0, levels[i])) * 0.6
         else:
-            # Smooth idle decay when paused or waiting for first PCM block
+            # Smooth idle decay when paused or in HDMI bitstream passthrough
             for i in range(48):
                 self.bands[i] *= 0.86
                 self.peaks[i] = max(0.0, self.peaks[i] - 0.015)
@@ -95,7 +135,9 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
         p.drawRoundedRect(QtCore.QRectF(1, 1, w - 2, h - 2), 20, 20)
 
         mode = self.mode_key
-        if mode == "spectrum":
+        if self._bitstream_active:
+            self._paint_bitstream(p, w, h)
+        elif mode == "spectrum":
             self._paint_spectrum(p, w, h)
         elif mode == "waveform":
             self._paint_waveform(p, w, h)
@@ -249,6 +291,61 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
             "♪",
         )
 
+    def _paint_bitstream(self, p: QtGui.QPainter, w: float, h: float):
+        """Clean Bitstream Passthrough centerpiece: centered album art + slow breathing cyan/indigo aura + pill."""
+        cx = w * 0.5
+        cy = h * 0.46
+        pulse = 0.5 + 0.5 * math.sin(self._phase * 0.55)
+        art_size = max(140.0, min(w * 0.42, h * 0.58))
+        halo_r = art_size * (0.72 + pulse * 0.10)
+
+        halo = QtGui.QRadialGradient(cx, cy, halo_r)
+        halo.setColorAt(0.0, QtGui.QColor(56, 189, 248, int(65 + pulse * 45)))
+        halo.setColorAt(0.58, QtGui.QColor(99, 102, 241, int(38 + pulse * 28)))
+        halo.setColorAt(1.0, QtGui.QColor(0, 0, 0, 0))
+        p.setPen(QtCore.Qt.NoPen)
+        p.setBrush(halo)
+        p.drawEllipse(QtCore.QPointF(cx, cy), halo_r, halo_r)
+
+        art_rect = QtCore.QRectF(cx - art_size * 0.5, cy - art_size * 0.5, art_size, art_size)
+        path = QtGui.QPainterPath()
+        path.addRoundedRect(art_rect, 14.0, 14.0)
+        p.save()
+        p.setClipPath(path)
+        if self._cover_pixmap and not self._cover_pixmap.isNull():
+            scaled = self._cover_pixmap.scaled(
+                int(art_size), int(art_size),
+                QtCore.Qt.KeepAspectRatioByExpanding, QtCore.Qt.SmoothTransformation,
+            )
+            sx = (scaled.width() - int(art_size)) // 2
+            sy = (scaled.height() - int(art_size)) // 2
+            p.drawPixmap(art_rect.topLeft(), scaled, QtCore.QRect(sx, sy, int(art_size), int(art_size)))
+        else:
+            p.fillRect(art_rect, QtGui.QColor(15, 23, 42, 235))
+            p.setPen(QtGui.QColor("#7DD3FC"))
+            p.setFont(QtGui.QFont("Segoe UI", 48, QtGui.QFont.Bold))
+            p.drawText(art_rect, QtCore.Qt.AlignCenter, "♪")
+        p.restore()
+
+        p.setPen(QtGui.QPen(QtGui.QColor(125, 211, 252, 95), 1.4))
+        p.setBrush(QtCore.Qt.NoBrush)
+        p.drawRoundedRect(art_rect, 14.0, 14.0)
+
+        # Status pill underneath album art
+        font = QtGui.QFont("Segoe UI", 10, QtGui.QFont.Bold)
+        p.setFont(font)
+        fm = QtGui.QFontMetricsF(font)
+        tw = fm.horizontalAdvance(self._bitstream_label)
+        pill_w = min(w - 40.0, tw + 34.0)
+        pill_h = 28.0
+        pill_y = art_rect.bottom() + 18.0
+        pill_rect = QtCore.QRectF(cx - pill_w * 0.5, pill_y, pill_w, pill_h)
+        p.setBrush(QtGui.QColor(12, 42, 66, 200))
+        p.setPen(QtGui.QPen(QtGui.QColor(56, 189, 248, 150), 1.1))
+        p.drawRoundedRect(pill_rect, 14.0, 14.0)
+        p.setPen(QtGui.QColor("#7DD3FC"))
+        p.drawText(pill_rect, QtCore.Qt.AlignCenter, self._bitstream_label)
+
     def _paint_minimal(self, p: QtGui.QPainter, w: float, h: float):
         cx, cy = w * 0.5, h * 0.5
         r = min(w, h) * 0.24
@@ -269,11 +366,14 @@ class ObsidianAudioPlayerWidget(QtWidgets.QWidget):
     nextRequested = QtCore.Signal()
     seekRequested = QtCore.Signal(int)
     trackIndexRequested = QtCore.Signal(int)
+    _metaReady = QtCore.Signal(str, object, str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self._duration_ms = 0
         self._seeking = False
+        self._current_path = ""
+        self._metaReady.connect(self._apply_track_meta)
         self._build_ui()
 
     def _build_ui(self):
@@ -370,28 +470,28 @@ class ObsidianAudioPlayerWidget(QtWidgets.QWidget):
         prog_row.addWidget(self.lbl_total)
         root.addLayout(prog_row)
 
-        # Bottom glass transport dock: Prev | Play/Pause | Stop | Next | Visualizer Style
+        # Bottom glass transport dock: balanced slim cinema scale (65" TV to 120" projector)
         dock = QtWidgets.QFrame(self)
         dock.setStyleSheet(
-            "QFrame { background-color: rgba(15, 23, 42, 220); border: 1px solid rgba(255,255,255,28); border-radius: 22px; }"
+            "QFrame { background-color: rgba(15, 23, 42, 220); border: 1px solid rgba(255,255,255,28); border-radius: 16px; }"
         )
         d_lay = QtWidgets.QHBoxLayout(dock)
-        d_lay.setContentsMargins(20, 12, 20, 12)
-        d_lay.setSpacing(14)
+        d_lay.setContentsMargins(16, 8, 16, 8)
+        d_lay.setSpacing(8)
 
         btn_css = (
             "QPushButton { background-color: rgba(30, 41, 59, 210); color: #E2E8F0; border: 1px solid rgba(255,255,255,34);"
-            " border-radius: 16px; padding: 10px 22px; font-family: 'Segoe UI'; font-size: 14px; font-weight: 700; }"
+            " border-radius: 11px; padding: 6px 14px; font-family: 'Segoe UI'; font-size: 12px; font-weight: 700; }"
             "QPushButton:hover, QPushButton:focus { background-color: #38BDF8; color: #070B14; border-color: #7DD3FC; }"
         )
         play_css = (
             "QPushButton { background-color: #38BDF8; color: #070B14; border: 1px solid #7DD3FC;"
-            " border-radius: 18px; padding: 11px 30px; font-family: 'Segoe UI'; font-size: 15px; font-weight: 800; }"
+            " border-radius: 12px; padding: 7px 20px; font-family: 'Segoe UI'; font-size: 12.5px; font-weight: 800; }"
             "QPushButton:hover, QPushButton:focus { background-color: #7DD3FC; color: #070B14; }"
         )
         stop_css = (
             "QPushButton { background-color: rgba(127, 29, 29, 210); color: #FECACA; border: 1px solid rgba(248,113,113,130);"
-            " border-radius: 16px; padding: 10px 22px; font-family: 'Segoe UI'; font-size: 14px; font-weight: 700; }"
+            " border-radius: 11px; padding: 6px 14px; font-family: 'Segoe UI'; font-size: 12px; font-weight: 700; }"
             "QPushButton:hover, QPushButton:focus { background-color: #EF4444; color: #FFFFFF; }"
         )
 
@@ -438,6 +538,7 @@ class ObsidianAudioPlayerWidget(QtWidgets.QWidget):
         if 0 <= current_idx < len(tracks):
             self.queue_list.setCurrentRow(current_idx)
             cur = tracks[current_idx]
+            self._current_path = cur
             folder = os.path.basename(os.path.dirname(cur)) or os.path.dirname(cur)
             ext = os.path.splitext(cur)[1].lstrip(".").upper() or "AUDIO"
             self.lbl_title.setText(os.path.splitext(os.path.basename(cur))[0])
@@ -445,7 +546,102 @@ class ObsidianAudioPlayerWidget(QtWidgets.QWidget):
             self.lbl_badge.setText(ext)
             self.lbl_queue_hdr.setText(f"FOLDER QUEUE ({len(tracks)})")
             self.viz.track_title = os.path.splitext(os.path.basename(cur))[0]
+            self.viz.reset_stream_state()
+            self.viz.set_cover_art(None, "")
+            threading.Thread(target=self._probe_track_meta, args=(cur,), daemon=True).start()
         self.queue_list.blockSignals(False)
+
+    def _probe_track_meta(self, path: str):
+        codec_label = ""
+        img_bytes = None
+        try:
+            if os.path.isfile(FFPROBE):
+                out = subprocess.check_output(
+                    [
+                        FFPROBE, "-v", "error", "-select_streams", "a:0",
+                        "-show_entries", "stream=codec_name,profile,channels,sample_rate",
+                        "-of", "json", path,
+                    ],
+                    timeout=3,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                streams = json.loads(out.decode("utf-8", errors="ignore")).get("streams") or []
+                if streams:
+                    st = streams[0]
+                    prof = (st.get("profile") or "").strip()
+                    cname = (st.get("codec_name") or "").upper()
+                    ch = st.get("channels") or 0
+                    sr = st.get("sample_rate") or ""
+                    if "atmos" in prof.lower():
+                        codec_label = "DOLBY ATMOS"
+                    elif cname:
+                        codec_label = cname
+                    if ch >= 8:
+                        codec_label += " 7.1"
+                    elif ch == 6:
+                        codec_label += " 5.1"
+                    if sr:
+                        try:
+                            codec_label += f" · {int(sr) // 1000} kHz"
+                        except Exception:
+                            pass
+        except Exception:
+            pass
+
+        # 1) Try embedded cover art via ffmpeg (fast single-frame MJPEG/PNG read)
+        try:
+            if os.path.isfile(FFMPEG):
+                raw = subprocess.check_output(
+                    [
+                        FFMPEG, "-v", "error", "-i", path,
+                        "-an", "-vcodec", "mjpeg", "-vframes", "1", "-f", "image2pipe", "-",
+                    ],
+                    timeout=3,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                )
+                if raw and len(raw) > 256:
+                    img_bytes = raw
+        except Exception:
+            pass
+
+        # 2) Fallback: folder cover image (folder.jpg / cover.jpg / Artwork/*)
+        if not img_bytes:
+            folder = os.path.dirname(path)
+            candidates = [
+                os.path.join(folder, n)
+                for n in ("cover.jpg", "folder.jpg", "front.jpg", "cover.png", "folder.png")
+            ]
+            art_dir = os.path.join(folder, "Artwork")
+            if os.path.isdir(art_dir):
+                try:
+                    for fn in sorted(os.listdir(art_dir)):
+                        if fn.lower().endswith((".jpg", ".jpeg", ".png")):
+                            candidates.append(os.path.join(art_dir, fn))
+                            break
+                except Exception:
+                    pass
+            for c in candidates:
+                if os.path.isfile(c):
+                    try:
+                        with open(c, "rb") as fh:
+                            img_bytes = fh.read()
+                        break
+                    except Exception:
+                        pass
+
+        self._metaReady.emit(path, img_bytes, codec_label)
+
+    def _apply_track_meta(self, path: str, img_bytes, codec_label: str):
+        if path != self._current_path:
+            return
+        pix = None
+        if img_bytes:
+            p = QtGui.QPixmap()
+            if p.loadFromData(img_bytes):
+                pix = p
+        self.viz.set_cover_art(pix, codec_label)
+        if codec_label:
+            self.lbl_badge.setText(codec_label)
 
     def update_playback_state(self, pos_ms: int, dur_ms: int, playing: bool, snap):
         self._duration_ms = max(0, dur_ms)
@@ -456,6 +652,12 @@ class ObsidianAudioPlayerWidget(QtWidgets.QWidget):
             val = int(max(0, min(1000, (pos_ms * 1000) // dur_ms)))
             self.slider.setValue(val)
         self.viz.update_snapshot(snap, playing)
+        if self.viz._bitstream_active:
+            self.lbl_kicker.setText("OBSIDIAN AUDIO  ·  HDMI BITSTREAM PASSTHROUGH")
+            self.btn_viz.setText("✦  Bitstream")
+        else:
+            self.lbl_kicker.setText("OBSIDIAN AUDIO  ·  LIVE FFT VISUALIZER")
+            self.btn_viz.setText(f"✦  Visualizer: {self.viz.mode_label}")
 
     def _on_seek_start(self):
         self._seeking = True

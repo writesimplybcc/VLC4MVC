@@ -257,7 +257,10 @@ class LibVlcBackend:
 
         self.passthrough = passthrough
         self._inst_cfg = cfg
-        eff_passthrough = passthrough and (not audio_viz)
+        # Keep HDMI bitstream passthrough intact even in audio_viz mode so
+        # Dolby TrueHD Atmos / DTS-HD MA .mka tracks pass bit-perfect to AVR,
+        # while PCM tracks (FLAC/MP3/WAV/AAC/DSF) automatically feed vlc4mvc_viz.
+        eff_passthrough = passthrough
         args = [
             b"--no-plugins-cache",
             b"--no-video-title-show",
@@ -368,6 +371,7 @@ class LibVlcBackend:
         if start_ms > 1500 and not use_menu:
             self._dll.libvlc_media_add_option(media, f":start-time={start_ms / 1000.0:.3f}".encode("utf-8"))
         if audio_viz:
+            self._dll.libvlc_media_add_option(media, b":no-video")
             self._dll.libvlc_media_add_option(media, b":audio-visual=vlc4mvc_viz")
         self._dll.libvlc_media_player_set_media(self._mp, media)
         self._dll.libvlc_media_release(media)

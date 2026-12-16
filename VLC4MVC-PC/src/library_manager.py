@@ -9,7 +9,11 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".iso", ".webm"}
-AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".alac", ".aiff", ".ape", ".dsf"}
+AUDIO_EXTS = {
+    ".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma",
+    ".alac", ".aiff", ".aif", ".ape", ".wv", ".dsf", ".dff",
+    ".mka", ".ac3", ".eac3", ".dts", ".thd", ".pcm",
+}
 MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
