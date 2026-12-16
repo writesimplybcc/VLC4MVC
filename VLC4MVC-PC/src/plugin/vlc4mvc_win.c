@@ -168,6 +168,8 @@ struct decoder_sys_t
     bool                b_swap_eyes;
     int                 i_out_width;
     int                 i_out_height;
+    video_multiview_mode_t i_out_mv_mode;
+    bool                b_seen_mvc;
     bool                b_draining;
     bool                b_extradata_fed;
 #ifdef __ANDROID__
@@ -249,7 +251,19 @@ static void OutputFrames(decoder_t *p_dec)
 
     while (edge264mvc_receive_frame(p_sys->decoder, &mvc_frame) == EDGE264MVC_OK)
     {
-        bool b_is_3d = (p_sys->i_output_mode != 6);
+        if (!p_sys->b_seen_mvc && mvc_frame.views[1].planes[0] != NULL)
+        {
+            p_sys->b_seen_mvc = true;
+#ifdef __ANDROID__
+            setenv("VLC4MVC_ACTIVE", (p_sys->i_output_mode >= 0 && p_sys->i_output_mode <= 5) ? "1" : "0", 1);
+#endif
+#ifdef _WIN32
+            SetEnvironmentVariableA("VLC4MVC_ACTIVE", (p_sys->i_output_mode != 6 && p_sys->i_output_mode != 7) ? "1" : "0");
+#endif
+            msg_Info(p_dec, "VLC4MVC: MVC dependent view detected -> activating 3D output mode %d", p_sys->i_output_mode);
+        }
+
+        bool b_is_3d = (p_sys->i_output_mode != 6 && p_sys->b_seen_mvc);
         int out_w = mvc_frame.width_Y;
         int out_h = mvc_frame.height_Y;
         video_multiview_mode_t mv_mode = MULTIVIEW_2D;
@@ -320,8 +334,8 @@ static void OutputFrames(decoder_t *p_dec)
             }
         }
 
-        // Update format if dimensions changed
-        if (p_sys->i_out_width != out_w || p_sys->i_out_height != out_h)
+        // Update format if dimensions or multiview mode changed
+        if (p_sys->i_out_width != out_w || p_sys->i_out_height != out_h || p_sys->i_out_mv_mode != mv_mode)
         {
             p_dec->fmt_out.video.i_visible_width  = out_w;
             p_dec->fmt_out.video.i_visible_height = out_h;
@@ -339,6 +353,7 @@ static void OutputFrames(decoder_t *p_dec)
             }
             p_sys->i_out_width = out_w;
             p_sys->i_out_height = out_h;
+            p_sys->i_out_mv_mode = mv_mode;
         }
 
         picture_t *p_pic = decoder_NewPicture(p_dec);
@@ -361,9 +376,9 @@ static void OutputFrames(decoder_t *p_dec)
         if (!v_l || !v_l->planes[0])
             v_l = v_r;
 
-        if (p_sys->i_output_mode == 6)
+        if (!b_is_3d)
         {
-            // 2D Blit
+            // 2D Blit (either user chose 2D mode=6 or stream is 2D H.264 with no MVC dependent view)
             for (int p = 0; p < 3; p++)
             {
                 int h = (p == 0) ? mvc_frame.height_Y : mvc_frame.height_C;
@@ -1470,6 +1485,8 @@ static int OpenDecoder(vlc_object_t *p_this)
     memset(p_sys, 0, sizeof(*p_sys));
     p_sys->i_output_mode = var_InheritInteger(p_this, "vlc4mvc-output");
     p_sys->b_swap_eyes = var_InheritBool(p_this, "vlc4mvc-swap-eyes");
+    p_sys->i_out_mv_mode = (video_multiview_mode_t)-1;
+    p_sys->b_seen_mvc = false;
 #ifdef __ANDROID__
     p_sys->b_hw_base_req = var_InheritBool(p_this, "vlc4mvc-hw-base");
 #endif
@@ -1502,7 +1519,7 @@ static int OpenDecoder(vlc_object_t *p_this)
         char mode_buf[8];
         snprintf(mode_buf, sizeof(mode_buf), "%d", p_sys->i_output_mode);
         setenv("VLC4MVC_ACTIVE_MODE", mode_buf, 1);
-        setenv("VLC4MVC_ACTIVE", (p_sys->i_output_mode >= 0 && p_sys->i_output_mode <= 5) ? "1" : "0", 1);
+        setenv("VLC4MVC_ACTIVE", (p_sys->b_seen_mvc && p_sys->i_output_mode >= 0 && p_sys->i_output_mode <= 5) ? "1" : "0", 1);
     }
 #endif
 #ifdef _WIN32
@@ -1510,11 +1527,12 @@ static int OpenDecoder(vlc_object_t *p_this)
         char mode_buf[8];
         snprintf(mode_buf, sizeof(mode_buf), "%d", p_sys->i_output_mode);
         SetEnvironmentVariableA("VLC4MVC_ACTIVE_MODE", mode_buf);
-        SetEnvironmentVariableA("VLC4MVC_ACTIVE", (p_sys->i_output_mode != 6 && p_sys->i_output_mode != 7) ? "1" : "0");
+        SetEnvironmentVariableA("VLC4MVC_ACTIVE", (p_sys->b_seen_mvc && p_sys->i_output_mode != 6 && p_sys->i_output_mode != 7) ? "1" : "0");
     }
 #endif
-    msg_Info(p_dec, "VLC4MVC stereoscopic decoder activated (3D mode: %d, hw_base: %s)",
+    msg_Info(p_dec, "VLC4MVC decoder opened (mode: %d, mvc_extradata: %s, hw_base: %s)",
              p_sys->i_output_mode,
+             p_sys->b_seen_mvc ? "yes" : "pending",
 #ifdef __ANDROID__
              p_sys->b_hw_active ? "NVDEC" : "CPU"
 #else

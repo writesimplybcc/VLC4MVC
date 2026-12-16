@@ -93,16 +93,21 @@ object StereoUiController {
 
     /**
      * Called during playback once video decoder / track has initialized.
-     * Auto-switches to 3D UI on MVC 3D stream, or reverts to 2D UI on 2D stream.
+     *
+     * Main-page 3D UI toggle contract (strictly user-controlled):
+     * - Toggle ON  -> UI stays in 3D (TAB/SBS) so projector stays in 3D between movies;
+     *                 3D MVC movies play in 3D, 2D movies/ISOs play in 2D.
+     * - Toggle OFF -> UI stays in 2D;
+     *                 3D MVC movies play in 3D (chosen TAB/SBS/FP), 2D movies/ISOs play in 2D.
      */
     fun onStreamDetected(context: Context, isMvc3D: Boolean) {
-        if (force2DForNextPlayback || !isMvc3D) {
-            setMode(StereoMode.OFF)
-            return
+        if (currentMode != StereoMode.OFF && isMvc3D && !force2DForNextPlayback) {
+            val nativeFormat = getNativeMvcMode()
+            val target = if (nativeFormat != StereoMode.OFF) nativeFormat else getPreferredStereoFormat(context)
+            if (target != StereoMode.OFF) {
+                setMode(target)
+            }
         }
-        val nativeFormat = getNativeMvcMode()
-        val target = if (nativeFormat != StereoMode.OFF) nativeFormat else getPreferredStereoFormat(context)
-        setMode(target)
     }
 
     /**

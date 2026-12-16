@@ -25,6 +25,7 @@ import org.videolan.medialibrary.media.MediaLibraryItem
 import org.videolan.resources.HEADER_NETWORK
 import org.videolan.resources.VLCOptions
 import org.videolan.television.R
+import org.videolan.television.ui.audioplayer.AudioPlayerActivity
 import org.videolan.television.ui.browser.VerticalGridActivity
 import org.videolan.television.ui.preferences.PreferencesActivity
 import org.videolan.television.viewmodel.MainTvModel
@@ -188,14 +189,26 @@ class ObsidianCinemaHomeFragment : Fragment() {
         }
     }
 
+    private fun isAudioMedia(mw: MediaWrapper): Boolean {
+        if (mw.type == MediaWrapper.TYPE_AUDIO) return true
+        val path = (mw.uri?.path ?: mw.uri?.toString() ?: mw.title ?: "").lowercase()
+        val ext = path.substringAfterLast('.', "")
+        return ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff", "aif", "ape", "dsf", "dff", "wv", "mka", "ac3", "dts", "eac3", "thd", "pcm")
+    }
+
     private fun launchItem(item: MediaLibraryItem, force2D: Boolean) {
         val act = activity ?: return
         if (item is MediaWrapper && item.type != MediaWrapper.TYPE_DIR) {
+            if (isAudioMedia(item)) {
+                val intent = Intent(act, AudioPlayerActivity::class.java).apply {
+                    putExtra(AudioPlayerActivity.MEDIA_LIST, arrayListOf(item))
+                    putExtra(AudioPlayerActivity.MEDIA_POSITION, 0)
+                }
+                startActivity(intent)
+                return
+            }
             StereoUiController.force2DForNextPlayback = force2D
             VLCOptions.force2DNextMedia = force2D
-            if (force2D) {
-                StereoUiController.setMode(StereoUiController.StereoMode.OFF)
-            }
             MediaUtils.openMedia(act, item)
         } else {
             StereoUiController.force2DForNextPlayback = false

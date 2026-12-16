@@ -31,6 +31,7 @@ import org.videolan.resources.ITEM
 import org.videolan.resources.VLCOptions
 import org.videolan.resources.util.parcelable
 import org.videolan.television.R
+import org.videolan.television.ui.audioplayer.AudioPlayerActivity
 import org.videolan.vlc.gui.DialogActivity
 import org.videolan.vlc.gui.helpers.AudioUtil
 import org.videolan.vlc.gui.view.StereoUiController
@@ -291,8 +292,9 @@ class ObsidianBrowserFragment : Fragment(), BrowserFragmentInterface, IDialogMan
         heroTitle.text = item.title
         val mw = item as? MediaWrapper
         val isDir = mw?.type == MediaWrapper.TYPE_DIR
+        val isAudio = !isDir && isAudioMedia(mw)
         val uriStr = mw?.uri?.toString() ?: ""
-        val is3D = !isDir && StereoUiController.isLikely3DTitle("${item.title} $uriStr")
+        val is3D = !isDir && !isAudio && StereoUiController.isLikely3DTitle("${item.title} $uriStr")
 
         if (isDir) {
             heroBadge.text = if (uriStr.startsWith("smb://")) "SMB FOLDER" else "FOLDER"
@@ -301,6 +303,14 @@ class ObsidianBrowserFragment : Fragment(), BrowserFragmentInterface, IDialogMan
             heroPlay3d.text = "Open Folder"
             heroPlay3d.visibility = View.VISIBLE
             heroPlay2d.visibility = View.GONE
+        } else if (isAudio) {
+            heroBadge.text = "AUDIO"
+            heroBadge.visibility = View.VISIBLE
+            heroPlay3d.text = "▶  Play Audio"
+            heroPlay3d.visibility = View.VISIBLE
+            heroPlay2d.visibility = View.GONE
+            val dur = if (mw != null && mw.length > 0) Tools.millisToString(mw.length) + "  ·  " else ""
+            heroSub.text = dur + Uri.decode(uriStr.ifBlank { item.description ?: "" })
         } else {
             if (is3D) {
                 heroBadge.text = "H.264 MVC 3D"
@@ -346,14 +356,33 @@ class ObsidianBrowserFragment : Fragment(), BrowserFragmentInterface, IDialogMan
                 .replace(R.id.tv_fragment_placeholder, next)
                 .addToBackStack(mw.uri.toString())
                 .commit()
+        } else if (isAudioMedia(mw)) {
+            val audioList = ArrayList<MediaWrapper>()
+            for (it in adapter.getItems()) {
+                if (it is MediaWrapper && it.type != MediaWrapper.TYPE_DIR && isAudioMedia(it)) {
+                    audioList.add(it)
+                }
+            }
+            if (audioList.isEmpty()) audioList.add(mw)
+            val idx = audioList.indexOfFirst { it.uri == mw.uri }.coerceAtLeast(0)
+            val intent = Intent(act, AudioPlayerActivity::class.java).apply {
+                putExtra(AudioPlayerActivity.MEDIA_LIST, audioList)
+                putExtra(AudioPlayerActivity.MEDIA_POSITION, idx)
+            }
+            startActivity(intent)
         } else {
             StereoUiController.force2DForNextPlayback = force2D
             VLCOptions.force2DNextMedia = force2D
-            if (force2D) {
-                StereoUiController.setMode(StereoUiController.StereoMode.OFF)
-            }
             MediaUtils.openMedia(act, mw)
         }
+    }
+
+    private fun isAudioMedia(mw: MediaWrapper?): Boolean {
+        if (mw == null || mw.type == MediaWrapper.TYPE_DIR) return false
+        if (mw.type == MediaWrapper.TYPE_AUDIO) return true
+        val path = (mw.uri?.path ?: mw.uri?.toString() ?: mw.title ?: "").lowercase()
+        val ext = path.substringAfterLast('.', "")
+        return ext in setOf("mp3", "flac", "wav", "m4a", "aac", "ogg", "opus", "wma", "alac", "aiff", "aif", "ape", "dsf", "dff", "wv", "mka", "ac3", "dts", "eac3", "thd", "pcm")
     }
 
     override fun refresh() {
@@ -369,6 +398,8 @@ class ObsidianBrowserFragment : Fragment(), BrowserFragmentInterface, IDialogMan
 
     private inner class GridAdapter : RecyclerView.Adapter<GridAdapter.VH>() {
         private val items = ArrayList<MediaLibraryItem>()
+
+        fun getItems(): List<MediaLibraryItem> = items
 
         fun submit(list: List<MediaLibraryItem>) {
             items.clear()
@@ -404,10 +435,15 @@ class ObsidianBrowserFragment : Fragment(), BrowserFragmentInterface, IDialogMan
                 title.text = item.title
                 val mw = item as? MediaWrapper
                 val isDir = mw?.type == MediaWrapper.TYPE_DIR
+                val isAudio = !isDir && isAudioMedia(mw)
                 val uriStr = mw?.uri?.toString() ?: ""
-                val is3D = !isDir && StereoUiController.isLikely3DTitle("${item.title} $uriStr")
+                val is3D = !isDir && !isAudio && StereoUiController.isLikely3DTitle("${item.title} $uriStr")
 
                 when {
+                    isAudio -> {
+                        badge.text = "AUDIO"
+                        badge.visibility = View.VISIBLE
+                    }
                     is3D -> {
                         badge.text = "3D MVC"
                         badge.visibility = View.VISIBLE

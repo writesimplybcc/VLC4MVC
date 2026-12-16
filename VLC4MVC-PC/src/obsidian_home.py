@@ -928,7 +928,9 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         self.lbl_hero_title.setText(item.title)
 
         badges = []
-        if item.is_mvc_3d:
+        if item.is_audio:
+            badges.append(("AUDIO", "rgba(76, 29, 149, 215)", "#DDD6FE", "rgba(167, 139, 250, 165)"))
+        elif item.is_mvc_3d:
             badges.append(("H.264 MVC 3D", "rgba(12, 62, 88, 220)", "#7DD3FC", "rgba(56, 189, 248, 170)"))
         else:
             badges.append(("2D VIDEO", "rgba(30, 41, 59, 210)", "#CBD5E1", "rgba(148, 163, 184, 110)"))
@@ -952,7 +954,12 @@ class ObsidianHomeWidget(QtWidgets.QWidget):
         self._set_badges(badges)
 
         is_iso = item.path.lower().endswith(".iso")
-        if item.is_mvc_3d:
+        if item.is_audio:
+            desc = "Lossless / high-fidelity audio playback with full folder queue and real-time 60fps FFT dynamic visualizer."
+            self.btn_play_3d.setText("▶   Play Audio")
+            self.btn_play_alt_iso.hide()
+            self.btn_play_2d.hide()
+        elif item.is_mvc_3d:
             desc = "Full-resolution stereoscopic MVC 3D playback via native edge264-mvc decoder."
             if is_iso:
                 desc = "Decrypted 3D Blu-ray ISO — boot from the interactive BD-J/HDMV Disc Menu or jump straight into the 3D main feature."

@@ -9,8 +9,31 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 VIDEO_EXTS = {".mkv", ".mp4", ".m2ts", ".ts", ".mov", ".avi", ".iso", ".webm"}
+AUDIO_EXTS = {".mp3", ".flac", ".wav", ".m4a", ".aac", ".ogg", ".opus", ".wma", ".alac", ".aiff", ".ape", ".dsf"}
+MEDIA_EXTS = VIDEO_EXTS | AUDIO_EXTS
 FFPROBE = r"C:\ffmpeg\bin\ffprobe.exe"
 FFMPEG = r"C:\ffmpeg\bin\ffmpeg.exe"
+
+
+def is_audio_file(path: str) -> bool:
+    return os.path.splitext(path)[1].lower() in AUDIO_EXTS
+
+
+def list_folder_audio(path: str) -> List[str]:
+    folder = os.path.dirname(os.path.abspath(path))
+    if not os.path.isdir(folder):
+        return [path] if os.path.isfile(path) else []
+    tracks = []
+    try:
+        for name in sorted(os.listdir(folder), key=lambda s: s.lower()):
+            full = os.path.join(folder, name)
+            if os.path.isfile(full) and is_audio_file(full):
+                tracks.append(full)
+    except Exception:
+        pass
+    if not tracks and os.path.isfile(path):
+        tracks = [path]
+    return tracks
 
 
 def format_ms(ms: int) -> str:
@@ -54,6 +77,7 @@ class MediaItem:
     thumb_path: str = ""
     resume_ms: int = 0
     folder_label: str = ""
+    is_audio: bool = False
 
 
 class AppConfig:
@@ -207,7 +231,7 @@ class AppConfig:
             if not os.path.isfile(full):
                 continue
             ext = os.path.splitext(name)[1].lower()
-            if ext not in VIDEO_EXTS:
+            if ext not in MEDIA_EXTS:
                 continue
             items.append(self.build_media_item(full))
         return items
@@ -253,19 +277,21 @@ class AppConfig:
         cached = self.meta_cache.get(path, {})
         tpath = self.thumb_path_for(path)
         has_thumb = tpath if os.path.isfile(tpath) else ""
+        is_aud = is_audio_file(path)
         return MediaItem(
             path=path,
             title=cached.get("title") or self._clean_title(path),
             size_bytes=sz,
             duration_ms=int(cached.get("duration_ms", 0)),
-            is_mvc_3d=bool(cached.get("is_mvc_3d", is_likely_3d_name(path))),
+            is_mvc_3d=False if is_aud else bool(cached.get("is_mvc_3d", is_likely_3d_name(path))),
             audio_summary=cached.get("audio_summary", ""),
-            audio_badge=cached.get("audio_badge", "ATMOS" if "atmos" in path.lower() else ""),
+            audio_badge=cached.get("audio_badge", os.path.splitext(path)[1].lstrip(".").upper() if is_aud else ("ATMOS" if "atmos" in path.lower() else "")),
             chapters_count=int(cached.get("chapters_count", 0)),
-            resolution=cached.get("resolution", ""),
+            resolution=cached.get("resolution", "AUDIO" if is_aud else ""),
             thumb_path=has_thumb,
             resume_ms=self.get_resume(path),
             folder_label=os.path.basename(os.path.dirname(path)) or os.path.dirname(path),
+            is_audio=is_aud,
         )
 
     def probe_and_cache(self, item: MediaItem) -> MediaItem:

@@ -24,13 +24,21 @@ APP_ROOT = os.path.dirname(SRC_DIR)
 if SRC_DIR not in sys.path:
     sys.path.insert(0, SRC_DIR)
 
+from audio_player_ui import ObsidianAudioPlayerWidget
 from libvlc_backend import (
     LibVlcBackend,
     get_native_mvc_active,
     get_native_mvc_mode,
     output_mode_to_stereo,
 )
-from library_manager import AppConfig, VIDEO_EXTS, is_likely_3d_name
+from library_manager import (
+    AppConfig,
+    MEDIA_EXTS,
+    VIDEO_EXTS,
+    is_audio_file,
+    is_likely_3d_name,
+    list_folder_audio,
+)
 from obsidian_home import ObsidianHomeWidget
 from playback_overlay import PlaybackOverlayWindow
 from stereo_ui import StereoUiController, StereoViewport
@@ -89,6 +97,9 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         )
 
         self._in_playback = False
+        self._in_audio_playback = False
+        self._audio_playlist: list[str] = []
+        self._audio_index: int = 0
         self._current_path: str = ""
         self._current_title: str = ""
         self._current_use_mvc: bool = False
@@ -97,7 +108,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self._stream_mode_resolved: bool = False
         self._was_fullscreen_before_play: bool = False
 
-        # Central Stack: Home (inside StereoViewport) vs Direct3D Video HWND Surface
+        # Central Stack: Home (StereoViewport) vs Video HWND vs Audio Player (StereoViewport)
         self.stack = QtWidgets.QStackedWidget(self)
         self.setCentralWidget(self.stack)
 
@@ -108,6 +119,11 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
 
         self.video_surface = VideoSurfaceWidget(self.stack)
         self.stack.addWidget(self.video_surface)
+
+        self.audio_viewport = StereoViewport(self.stereo_ctrl, opaque_bg=True, parent=self.stack)
+        self.audio_widget = ObsidianAudioPlayerWidget(parent=self.audio_viewport)
+        self.audio_viewport.set_content_widget(self.audio_widget)
+        self.stack.addWidget(self.audio_viewport)
 
         # Frameless Translucent Top-Level Playback Overlay (bypasses Direct3D HWND airspace)
         self.overlay = PlaybackOverlayWindow(self.stereo_ctrl, owner=self)
@@ -120,6 +136,10 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         self._poll_timer.setInterval(350)
         self._poll_timer.timeout.connect(self._poll_playback)
 
+        self._viz_timer = QtCore.QTimer(self)
+        self._viz_timer.setInterval(16)  # ~60 fps live FFT audio visualizer
+        self._viz_timer.timeout.connect(self._tick_audio_viz)
+
         self._hud_hide_timer = QtCore.QTimer(self)
         self._hud_hide_timer.setSingleShot(True)
         self._hud_hide_timer.setInterval(5500)
@@ -129,7 +149,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             use_menu = bool(initial_file.lower().endswith(".iso") and self.config.bd_iso_menu)
             QtCore.QTimer.singleShot(
                 120,
-                lambda f=initial_file, m=use_menu: self.start_playback(f, play_in_3d=is_likely_3d_name(f), start_ms=0, bd_menu=m),
+                lambda f=initial_file, m=use_menu: self.start_playback(f, play_in_3d=True, start_ms=0, bd_menu=m),
             )
 
     def _connect_signals(self):
@@ -166,14 +186,22 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         c.closeOverlayRequested.connect(self.hide_overlay)
         self.overlay.keyForwarded.connect(self.keyPressEvent)
 
+        # Obsidian Audio Player signals
+        self.audio_widget.prevRequested.connect(self._on_audio_prev)
+        self.audio_widget.togglePauseRequested.connect(self._on_toggle_pause)
+        self.audio_widget.stopRequested.connect(self.stop_playback)
+        self.audio_widget.nextRequested.connect(self._on_audio_next)
+        self.audio_widget.seekRequested.connect(self._on_seek)
+        self.audio_widget.trackIndexRequested.connect(self._on_audio_select_index)
+
     # ── FILE OPEN & DRAG-DROP ───────────────────────────────────────────────
 
     def open_file_dialog(self):
         path, _ = QtWidgets.QFileDialog.getOpenFileName(
             self,
-            "Open 3D MVC or 2D Movie",
+            "Open 3D MVC, 2D Movie, or Audio File",
             self.config.library_folders[0] if self.config.library_folders else "",
-            "Video Files (*.mkv *.mp4 *.m2ts *.ts *.mov *.avi *.iso *.webm);;All Files (*.*)",
+            "Media Files (*.mkv *.mp4 *.m2ts *.ts *.mov *.avi *.iso *.webm *.flac *.mp3 *.wav *.m4a *.aac *.ogg *.opus *.wma *.alac *.aiff);;All Files (*.*)",
         )
         if path and os.path.isfile(path):
             use_menu = bool(path.lower().endswith(".iso") and self.config.bd_iso_menu)
@@ -183,7 +211,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
         if event.mimeData().hasUrls():
             for url in event.mimeData().urls():
                 ext = os.path.splitext(url.toLocalFile())[1].lower()
-                if ext in VIDEO_EXTS:
+                if ext in MEDIA_EXTS:
                     event.acceptProposedAction()
                     return
 
@@ -197,22 +225,100 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
 
     # ── PLAYBACK LIFECYCLE ──────────────────────────────────────────────────
 
+    def start_audio_playback(self, path: str, playlist: Optional[list[str]] = None, index: Optional[int] = None):
+        if not os.path.isfile(path):
+            return
+        if playlist is None:
+            playlist = list_folder_audio(path)
+        if not playlist:
+            playlist = [path]
+        if index is None:
+            norm_p = os.path.normcase(os.path.abspath(path))
+            index = 0
+            for i, p in enumerate(playlist):
+                if os.path.normcase(os.path.abspath(p)) == norm_p:
+                    index = i
+                    break
+
+        self._audio_playlist = playlist
+        self._audio_index = max(0, min(len(playlist) - 1, index))
+        cur_path = self._audio_playlist[self._audio_index]
+        self._current_path = cur_path
+        self._current_title = os.path.splitext(os.path.basename(cur_path))[0]
+        self._current_use_mvc = False
+        self._current_bd_menu = False
+        self._in_playback = True
+        self._in_audio_playback = True
+        self._playback_started_ts = time.monotonic()
+
+        self.hide_overlay()
+        self.audio_widget.set_playlist(self._audio_playlist, self._audio_index)
+        self.stack.setCurrentWidget(self.audio_viewport)
+        self.backend.play(
+            path=cur_path,
+            use_mvc=False,
+            output_mode=6,
+            swap_eyes=False,
+            start_ms=0,
+            bd_menu=False,
+            audio_viz=True,
+        )
+        self._poll_timer.start()
+        self._viz_timer.start()
+
+    def _on_audio_prev(self):
+        if not self._in_audio_playback or not self._audio_playlist:
+            return
+        if self.backend.get_time_ms() > 3500:
+            self.backend.seek_ms(0)
+            return
+        new_idx = (self._audio_index - 1) % len(self._audio_playlist)
+        self.start_audio_playback(self._audio_playlist[new_idx], self._audio_playlist, new_idx)
+
+    def _on_audio_next(self):
+        if not self._in_audio_playback or not self._audio_playlist:
+            return
+        new_idx = (self._audio_index + 1) % len(self._audio_playlist)
+        self.start_audio_playback(self._audio_playlist[new_idx], self._audio_playlist, new_idx)
+
+    def _on_audio_select_index(self, idx: int):
+        if not self._in_audio_playback or not (0 <= idx < len(self._audio_playlist)):
+            return
+        self.start_audio_playback(self._audio_playlist[idx], self._audio_playlist, idx)
+
+    def _tick_audio_viz(self):
+        if not self._in_audio_playback:
+            self._viz_timer.stop()
+            return
+        snap = self.backend.get_viz_snapshot()
+        self.audio_widget.update_playback_state(
+            pos_ms=self.backend.get_time_ms(),
+            dur_ms=self.backend.get_length_ms(),
+            playing=self.backend.is_playing(),
+            snap=snap,
+        )
+
     def start_playback(self, path: str, play_in_3d: bool, start_ms: int = 0, bd_menu: bool = False):
         if not os.path.isfile(path):
             return
+        if is_audio_file(path):
+            self.start_audio_playback(path)
+            return
 
+        self._in_audio_playback = False
+        self._viz_timer.stop()
         self._current_path = path
         item = self.config.build_media_item(path)
         self._current_title = item.title
+        # Note: vlc4mvc_win.c automatically stays in 2D for non-MVC H.264 / 2D ISOs
+        # and only engages 3D TAB/SBS/FP when real MVC right-eye frames exist.
         self._current_use_mvc = bool(play_in_3d and self.config.output_mode != 6)
         self._current_bd_menu = bool(bd_menu and path.lower().endswith(".iso"))
         self._playback_started_ts = time.monotonic()
         self._stream_mode_resolved = False
 
-        # Set force_2d_next so StereoUiController honors explicit "Play in 2D"
+        # Honor explicit "Play in 2D" without overriding the user's main-page 3D UI toggle
         self.stereo_ctrl.force_2d_next = not self._current_use_mvc
-        if not self._current_use_mvc:
-            self.stereo_ctrl.on_stream_detected(False)
 
         self._in_playback = True
         self.stack.setCurrentWidget(self.video_surface)
@@ -247,10 +353,12 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             self.config.record_playback(self._current_path, pos_ms, dur_ms)
 
         self._poll_timer.stop()
+        self._viz_timer.stop()
         self._hud_hide_timer.stop()
         self.hide_overlay()
         self.backend.stop()
         self._in_playback = False
+        self._in_audio_playback = False
 
         # Note: Do NOT reset StereoUiController here! 3D UI stays sticky on Home return
         # so the user's projector remains locked in 3D until a 2D movie plays or toggled OFF.
@@ -294,8 +402,14 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
 
         state = self.backend.get_state()
         # libvlc_Ended == 6, libvlc_Error == 7
-        if state in (6, 7) and (time.monotonic() - self._playback_started_ts) > 2.0:
+        if state in (6, 7) and (time.monotonic() - self._playback_started_ts) > 1.5:
+            if self._in_audio_playback and state == 6 and self._audio_index + 1 < len(self._audio_playlist):
+                self._on_audio_next()
+                return
             self.stop_playback()
+            return
+
+        if self._in_audio_playback:
             return
 
         pos_ms = self.backend.get_time_ms()
@@ -511,6 +625,31 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
             self.home_widget.keyPressEvent(event)
             return
 
+        if self._in_audio_playback:
+            if k == QtCore.Qt.Key_Space:
+                self._on_toggle_pause()
+                return
+            if k in (QtCore.Qt.Key_S, QtCore.Qt.Key_MediaStop, QtCore.Qt.Key_Escape):
+                self.stop_playback()
+                return
+            if k in (QtCore.Qt.Key_P, QtCore.Qt.Key_PageUp, QtCore.Qt.Key_MediaPrevious):
+                self._on_audio_prev()
+                return
+            if k in (QtCore.Qt.Key_N, QtCore.Qt.Key_PageDown, QtCore.Qt.Key_MediaNext):
+                self._on_audio_next()
+                return
+            if k == QtCore.Qt.Key_Left:
+                self._on_seek_delta(-10000)
+                return
+            if k == QtCore.Qt.Key_Right:
+                self._on_seek_delta(10000)
+                return
+            if k == QtCore.Qt.Key_V:
+                self.audio_widget.cycle_visualizer()
+                return
+            super().keyPressEvent(event)
+            return
+
         # Full Disc Menu (BD-J / HDMV) interactive navigation when overlay is hidden
         if self._current_bd_menu:
             if k == QtCore.Qt.Key_P:
@@ -604,6 +743,7 @@ class VLC4MVCMainWindow(QtWidgets.QMainWindow):
                 self.backend.get_length_ms(),
             )
         self._poll_timer.stop()
+        self._viz_timer.stop()
         self.overlay.close()
         self.backend.shutdown()
         super().closeEvent(event)

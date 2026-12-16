@@ -1,46 +1,23 @@
-/*****************************************************************************
- * AudioPlayerActivity.java
- *
- * Copyright © 2014-2015 VLC authors, VideoLAN and VideoLabs
- * Author: Geoffrey Métais
- *
- * This program is free software; you can redistribute it and/or modify
- * it under the terms of the GNU General Public License as published by
- * the Free Software Foundation; either version 2 of the License, or
- * (at your option) any later version.
- *
- * This program is distributed in the hope that it will be useful,
- * but WITHOUT ANY WARRANTY; without even the implied warranty of
- * MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
- * GNU General Public License for more details.
- *
- * You should have received a copy of the GNU General Public License
- * along with this program; if not, write to the Free Software
- * Foundation, Inc., 51 Franklin Street, Fifth Floor, Boston MA 02110-1301, USA.
- */
 package org.videolan.television.ui.audioplayer
 
 import android.annotation.TargetApi
-import android.content.SharedPreferences
+import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.support.v4.media.session.PlaybackStateCompat
-import android.text.format.DateFormat
-import android.view.InputDevice
 import android.view.KeyEvent
-import android.view.MotionEvent
+import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
+import android.widget.ImageView
 import android.widget.SeekBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
-import androidx.core.content.ContextCompat
-import androidx.databinding.DataBindingUtil
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.lifecycleScope
 import androidx.recyclerview.widget.LinearLayoutManager
-import androidx.vectordrawable.graphics.drawable.AnimatedVectorDrawableCompat
-import kotlinx.coroutines.CoroutineStart
+import androidx.recyclerview.widget.RecyclerView
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.launchIn
@@ -49,195 +26,194 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.videolan.libvlc.MediaPlayer
 import org.videolan.libvlc.interfaces.IMedia
-import org.videolan.medialibrary.interfaces.media.Bookmark
+import org.videolan.medialibrary.Tools
 import org.videolan.medialibrary.interfaces.media.MediaWrapper
-import org.videolan.medialibrary.media.MediaLibraryItem
-import org.videolan.resources.AndroidDevices
-import org.videolan.resources.util.parcelable
 import org.videolan.resources.util.parcelableList
 import org.videolan.television.R
-import org.videolan.television.databinding.TvAudioPlayerBinding
 import org.videolan.television.ui.browser.BaseTvActivity
-import org.videolan.tools.KEY_PLAYBACK_SPEED_AUDIO_GLOBAL
 import org.videolan.tools.Settings
-import org.videolan.tools.formatRateString
-import org.videolan.tools.setGone
-import org.videolan.tools.setVisible
+import org.videolan.tools.putSingle
 import org.videolan.vlc.PlaybackService
-import org.videolan.vlc.gui.dialogs.CONFIRM_BOOKMARK_RENAME_DIALOG_RESULT
-import org.videolan.vlc.gui.dialogs.EqualizerFragmentDialog
-import org.videolan.vlc.gui.dialogs.PlaybackSpeedDialog
-import org.videolan.vlc.gui.dialogs.RENAME_DIALOG_MEDIA
-import org.videolan.vlc.gui.dialogs.RENAME_DIALOG_NEW_NAME
-import org.videolan.vlc.gui.dialogs.SleepTimerDialog
 import org.videolan.vlc.gui.helpers.AudioUtil
-import org.videolan.vlc.gui.helpers.BookmarkListDelegate
-import org.videolan.vlc.gui.helpers.KeycodeListener
 import org.videolan.vlc.gui.helpers.MediaComparators
-import org.videolan.vlc.gui.helpers.PlayerKeyListenerDelegate
-import org.videolan.vlc.gui.helpers.PlayerOptionsDelegate
-import org.videolan.vlc.gui.helpers.PlayerOptionsDelegateCallback
 import org.videolan.vlc.gui.helpers.UiTools
-import org.videolan.vlc.gui.helpers.UiTools.showPinIfNeeded
-import org.videolan.vlc.gui.video.VideoPlayerActivity
 import org.videolan.vlc.media.MediaUtils
 import org.videolan.vlc.media.PlaylistManager
-import org.videolan.vlc.media.PlaylistManager.Companion.hasMedia
-import org.videolan.vlc.util.getScreenWidth
-import org.videolan.vlc.viewmodels.BookmarkModel
 import org.videolan.vlc.viewmodels.PlayerState
 import org.videolan.vlc.viewmodels.PlaylistModel
-import kotlin.math.absoluteValue
 
+/**
+ * Obsidian Cinema Audio Player for Android TV (3D-safe via BaseTvActivity).
+ *
+ * Features:
+ * - Always-visible D-Pad transport controls: Previous, Play/Pause, Stop, Next, Shuffle, Repeat
+ * - Interactive seekbar with elapsed / total timestamps
+ * - Real-time 60fps native FFT audio visualizer (Spectrum, Waveform, Orbital, Off)
+ * - Auto-populated Folder Queue with instant track switching
+ */
 @TargetApi(Build.VERSION_CODES.JELLY_BEAN_MR1)
-class AudioPlayerActivity : BaseTvActivity(),KeycodeListener, PlaybackService.Callback, PlayerOptionsDelegateCallback  {
+class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
 
-    private lateinit var binding: TvAudioPlayerBinding
-    private lateinit var adapter: PlaylistAdapter
-    private var lastMove: Long = 0
-    private var shuffling = false
-    private var currentCoverArt: String? = null
     private lateinit var model: PlaylistModel
-    private var settings: SharedPreferences? = null
-    private lateinit var pauseToPlay: AnimatedVectorDrawableCompat
-    private lateinit var playToPause: AnimatedVectorDrawableCompat
-    private var optionsDelegate: PlayerOptionsDelegate? = null
-    lateinit var bookmarkModel: BookmarkModel
-    private lateinit var bookmarkListDelegate: BookmarkListDelegate
-    private val playerKeyListenerDelegate: PlayerKeyListenerDelegate by lazy(LazyThreadSafetyMode.NONE) { PlayerKeyListenerDelegate(this@AudioPlayerActivity) }
-    var playbackStarted = false
+    private lateinit var queueAdapter: QueueAdapter
+
+    private lateinit var backdropView: ImageView
+    private lateinit var albumCoverView: ImageView
+    private lateinit var titleView: TextView
+    private lateinit var artistView: TextView
+    private lateinit var formatMetaView: TextView
+    private lateinit var trackCounterView: TextView
+    private lateinit var queueCountView: TextView
+    private lateinit var queueRecycler: RecyclerView
+    private lateinit var visualizerView: ObsidianVisualizerView
+    private lateinit var seekBar: SeekBar
+    private lateinit var timeElapsedView: TextView
+    private lateinit var timeTotalView: TextView
+
+    private lateinit var btnBack: TextView
+    private lateinit var btnVizTop: TextView
+    private lateinit var btnShuffle: TextView
+    private lateinit var btnPrev: TextView
+    private lateinit var btnPlayPause: TextView
+    private lateinit var btnStop: TextView
+    private lateinit var btnNext: TextView
+    private lateinit var btnRepeat: TextView
+
     private var service: PlaybackService? = null
+    private var currentCoverArt: String? = null
+    private var shuffling = false
+    private var userSeeking = false
+    var playbackStarted = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        binding = DataBindingUtil.setContentView(this, R.layout.tv_audio_player)
-        settings = Settings.getInstance(this)
+        setContentView(R.layout.tv_obsidian_audio_player)
+
+        backdropView = findViewById(R.id.audio_backdrop)
+        albumCoverView = findViewById(R.id.audio_album_cover)
+        titleView = findViewById(R.id.audio_title)
+        artistView = findViewById(R.id.audio_artist)
+        formatMetaView = findViewById(R.id.audio_format_meta)
+        trackCounterView = findViewById(R.id.audio_track_counter)
+        queueCountView = findViewById(R.id.audio_queue_count)
+        queueRecycler = findViewById(R.id.audio_queue_list)
+        visualizerView = findViewById(R.id.audio_visualizer)
+        seekBar = findViewById(R.id.audio_seekbar)
+        timeElapsedView = findViewById(R.id.audio_time_elapsed)
+        timeTotalView = findViewById(R.id.audio_time_total)
+
+        btnBack = findViewById(R.id.audio_btn_back)
+        btnVizTop = findViewById(R.id.audio_btn_viz_top)
+        btnShuffle = findViewById(R.id.audio_btn_shuffle)
+        btnPrev = findViewById(R.id.audio_btn_prev)
+        btnPlayPause = findViewById(R.id.audio_btn_play_pause)
+        btnStop = findViewById(R.id.audio_btn_stop)
+        btnNext = findViewById(R.id.audio_btn_next)
+        btnRepeat = findViewById(R.id.audio_btn_repeat)
+
+        // Restore saved visualizer style
+        val savedStyle = Settings.getInstance(this).getString(PREF_VIZ_STYLE, ObsidianVisualizerView.Style.SPECTRUM.name)
+        visualizerView.style = try {
+            ObsidianVisualizerView.Style.valueOf(savedStyle ?: ObsidianVisualizerView.Style.SPECTRUM.name)
+        } catch (_: Throwable) {
+            ObsidianVisualizerView.Style.SPECTRUM
+        }
+        updateVizLabel()
 
         model = ViewModelProvider(this)[PlaylistModel::class.java]
-        binding.playlist.layoutManager = LinearLayoutManager(this)
-        adapter = PlaylistAdapter(this, model)
-        binding.playlist.adapter = adapter
-        binding.lifecycleOwner = this
-        binding.progress = model.progress
-        model.dataset.observe(this) { mediaWrappers ->
-            if (mediaWrappers != null) {
-                adapter.setSelection(-1)
-                adapter.update(mediaWrappers)
-            }
-            updateRepeatMode()
+        queueAdapter = QueueAdapter { index ->
+            model.play(index)
         }
-        model.speed.observe(this) { showChips() }
-        PlaybackService.playerSleepTime.observe(this) {
-            showChips()
-        }
-        binding.mediaProgress.setOnSeekBarChangeListener(timelineListener)
-        model.playerState.observe(this) { playerState -> update(playerState) }
+        queueRecycler.layoutManager = LinearLayoutManager(this)
+        queueRecycler.adapter = queueAdapter
+
+        bindControls()
+        observeModel()
+
         val position = intent.getIntExtra(MEDIA_POSITION, 0)
-        if (intent.hasExtra(MEDIA_PLAYLIST))
+        if (intent.hasExtra(MEDIA_PLAYLIST)) {
             intent.getLongExtra(MEDIA_PLAYLIST, -1L).let { MediaUtils.openPlaylist(this, it, position) }
-        else
+        } else {
             intent.parcelableList<MediaWrapper>(MEDIA_LIST)?.let { MediaUtils.openList(this, it, position) }
-        playToPause = AnimatedVectorDrawableCompat.create(this, R.drawable.anim_play_pause_video)!!
-        pauseToPlay = AnimatedVectorDrawableCompat.create(this, R.drawable.anim_pause_play_video)!!
-        binding.playbackSpeedQuickAction.setOnClickListener {
-            val newFragment = PlaybackSpeedDialog.newInstance()
-            newFragment.show(supportFragmentManager, "playback_speed")
         }
-        binding.playbackSpeedQuickAction.setOnLongClickListener {
-            model.service?.setRate(1F, true)
-            showChips()
-            true
-        }
-        binding.sleepQuickAction.setOnClickListener {
-            val newFragment = SleepTimerDialog.newInstance()
-            newFragment.show(supportFragmentManager, "time")
-        }
-        binding.sleepQuickAction.setOnLongClickListener {
-            model.service?.setSleepTimer(null)
-            showChips()
-            true
-        }
-        bookmarkModel = BookmarkModel.get(this)
+
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (optionsDelegate?.isShowing() == true) {
-                    optionsDelegate?.hide()
-                    return
-                }
-                if (::bookmarkListDelegate.isInitialized && bookmarkListDelegate.visible) {
-                    bookmarkListDelegate.hide()
-                    return
-                }
-                finish()
+                stopAndExit()
             }
         })
-        supportFragmentManager.setFragmentResultListener(CONFIRM_BOOKMARK_RENAME_DIALOG_RESULT, this) { requestKey, bundle ->
-            val media = bundle.parcelable<MediaLibraryItem>(RENAME_DIALOG_MEDIA) ?: return@setFragmentResultListener
-            val name = bundle.getString(RENAME_DIALOG_NEW_NAME) ?: return@setFragmentResultListener
-            bookmarkListDelegate.renameBookmark(media as Bookmark, name)
-        }
-        PlaybackService.serviceFlow.onEach { onServiceChanged(it) }.launchIn(MainScope())
+
+        PlaybackService.serviceFlow.onEach { svc ->
+            svc?.addCallback(this)
+            service = svc
+        }.launchIn(MainScope())
+
         PlaylistManager.showAudioPlayer.observe(this) { showPlayer ->
             if (!showPlayer && playbackStarted) finish()
         }
+
+        btnPlayPause.post { btnPlayPause.requestFocus() }
     }
 
-    private fun onServiceChanged(it: PlaybackService?) {
-        it?.addCallback(this)
-        service = it
+    private fun bindControls() {
+        btnBack.setOnClickListener { stopAndExit() }
+        btnStop.setOnClickListener { stopAndExit() }
+        btnPlayPause.setOnClickListener { model.togglePlayPause() }
+        btnPrev.setOnClickListener { model.previous(false) }
+        btnNext.setOnClickListener { model.next() }
+        btnVizTop.setOnClickListener { cycleVisualizer() }
+        btnShuffle.setOnClickListener { toggleShuffle() }
+        btnRepeat.setOnClickListener { cycleRepeat() }
+
+        seekBar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onStartTrackingTouch(sb: SeekBar) {
+                userSeeking = true
+            }
+
+            override fun onStopTrackingTouch(sb: SeekBar) {
+                userSeeking = false
+            }
+
+            override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
+                if (fromUser && model.length > 0) {
+                    val targetMs = (progress.toLong() * model.length) / 1000L
+                    model.setTime(targetMs)
+                    timeElapsedView.text = Tools.millisToString(targetMs)
+                }
+            }
+        })
     }
 
-    override fun onDestroy() {
-        super.onDestroy()
-        optionsDelegate = null
-        service?.removeCallback(this)
-    }
+    private fun observeModel() {
+        model.dataset.observe(this) { list ->
+            val items = list ?: emptyList()
+            queueAdapter.submit(items)
+            queueCountView.text = "${items.size} ${if (items.size == 1) "track" else "tracks"}"
+            updateCurrentTrackHighlight()
+            updateRepeatButton()
+        }
 
-    private var timelineListener: SeekBar.OnSeekBarChangeListener = object : SeekBar.OnSeekBarChangeListener {
+        model.playerState.observe(this) { state ->
+            updatePlayerState(state)
+        }
 
-        override fun onStopTrackingTouch(seekBar: SeekBar) {}
-
-        override fun onStartTrackingTouch(seekBar: SeekBar) {}
-
-        override fun onProgressChanged(sb: SeekBar, progress: Int, fromUser: Boolean) {
-            if (fromUser) {
-                model.setTime(progress.toLong())
+        model.progress.observe(this) { prog ->
+            if (prog == null) return@observe
+            val len = prog.length.coerceAtLeast(0L)
+            val time = prog.time.coerceAtLeast(0L)
+            timeElapsedView.text = Tools.millisToString(time)
+            timeTotalView.text = if (len > 0) Tools.millisToString(len) else "--:--"
+            if (!userSeeking && len > 0) {
+                val pct = ((time * 1000L) / len).toInt().coerceIn(0, 1000)
+                seekBar.progress = pct
             }
         }
     }
 
-    private fun showChips() {
-        if (settings?.getBoolean(KEY_PLAYBACK_SPEED_AUDIO_GLOBAL, false) == true) {
-            binding.playbackSpeedQuickActionImage.setImageDrawable(ContextCompat.getDrawable(this, org.videolan.vlc.R.drawable.ic_speed_all))
-        } else {
-            binding.playbackSpeedQuickActionImage.setImageDrawable(ContextCompat.getDrawable(this, org.videolan.vlc.R.drawable.ic_speed))
-        }
-        binding.playbackSpeedQuickAction.setGone()
-        binding.sleepQuickAction.setGone()
-        model.speed.value?.let {
-            if (it != 1.0F) binding.playbackSpeedQuickAction.setVisible()
-            binding.playbackSpeedQuickActionText.text = it.formatRateString()
-        }
-        PlaybackService.playerSleepTime.value?.let {
-            binding.sleepQuickAction.setVisible()
-            binding.sleepQuickActionText.text = DateFormat.getTimeFormat(this).format(it.time)
-        }
-    }
-
-    override fun refresh() {}
-
-    private var wasPlaying = false
-    fun update(state: PlayerState?) {
+    private fun updatePlayerState(state: PlayerState?) {
         if (state == null) return
-
-        val drawable = if (state.playing) playToPause else pauseToPlay
-        binding.buttonPlay.setImageDrawable(drawable)
-        if (state.playing != wasPlaying) {
-            binding.buttonPlay.post { drawable.start() }
-        }
-
-        wasPlaying = state.playing
-        binding.buttonPlay.contentDescription = getString(if (state.playing) org.videolan.vlc.R.string.pause else org.videolan.vlc.R.string.play)
+        visualizerView.isPlayingAudio = state.playing
+        btnPlayPause.text = if (state.playing) "⏸  Pause" else "▶  Play"
 
         val mw = model.currentMediaWrapper
         lifecycleScope.launch {
@@ -245,254 +221,244 @@ class AudioPlayerActivity : BaseTvActivity(),KeycodeListener, PlaybackService.Ca
                 finish()
                 return@launch
             }
-            binding.mediaTitle.text = state.title
-            binding.mediaArtist.text = state.artist
-            binding.buttonShuffle.setImageResource(if (shuffling)
-                R.drawable.ic_shuffle_on
-            else
-                R.drawable.ic_shuffle_audio)
-            binding.buttonShuffle.contentDescription = getString(if (shuffling) org.videolan.vlc.R.string.shuffle_on else org.videolan.vlc.R.string.shuffle)
-            if (mw == null || currentCoverArt == mw.artworkMrl) return@launch
-            currentCoverArt = mw.artworkMrl
-            updateBackground()
+            val displayTitle = state.title?.takeIf { it.isNotBlank() }
+                ?: mw?.title?.takeIf { it.isNotBlank() }
+                ?: "Audio Track"
+            val displayArtist = state.artist?.takeIf { it.isNotBlank() }
+                ?: mw?.uri?.let { uri ->
+                    val decoded = Uri.decode(uri.toString())
+                    decoded.substringBeforeLast("/", "").substringAfterLast("/", "")
+                }?.takeIf { it.isNotBlank() }
+                ?: "Obsidian Audio"
+
+            titleView.text = displayTitle
+            artistView.text = displayArtist
+
+            val ext = mw?.uri?.path?.substringAfterLast('.', "")?.uppercase()
+                ?.takeIf { it.length in 2..5 } ?: "AUDIO"
+            formatMetaView.text = if (state.playing) "$ext  ·  PLAYING" else "$ext  ·  PAUSED"
+
+            updateCurrentTrackHighlight()
+
+            if (mw != null && currentCoverArt != mw.artworkMrl) {
+                currentCoverArt = mw.artworkMrl
+                updateCoverArt()
+            }
         }
     }
 
-    private fun updateBackground() = lifecycleScope.launchWhenStarted {
-        val width = if (binding.albumCover.width > 0) binding.albumCover.width else this@AudioPlayerActivity.getScreenWidth()
-        val cover = withContext(Dispatchers.IO) { AudioUtil.readCoverBitmap(Uri.decode(currentCoverArt), width) }
-        if (cover == null) {
-            binding.albumCover.setImageResource(R.drawable.ic_song_big)
-            binding.background.clearColorFilter()
-            binding.background.setImageResource(0)
-        } else {
-            UiTools.blurView(binding.background, cover, 15F, UiTools.getColorFromAttribute(binding.background.context, R.attr.audio_player_background_tint))
-            binding.albumCover.setImageBitmap(cover)
+    private fun updateCurrentTrackHighlight() {
+        val pos = model.currentMediaPosition
+        val total = queueAdapter.itemCount.coerceAtLeast(1)
+        val shownIdx = if (pos >= 0) pos + 1 else 1
+        trackCounterView.text = "Track $shownIdx of $total"
+        if (pos >= 0 && pos < queueAdapter.itemCount) {
+            queueAdapter.setActiveIndex(pos)
+            val lm = queueRecycler.layoutManager as? LinearLayoutManager
+            if (lm != null) {
+                val first = lm.findFirstCompletelyVisibleItemPosition()
+                val last = lm.findLastCompletelyVisibleItemPosition()
+                if (pos < first || pos > last) {
+                    queueRecycler.smoothScrollToPosition(pos)
+                }
+            }
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
-        if (playerKeyListenerDelegate.onKeyDown(keyCode, event)) return true
-        return super.onKeyDown(keyCode, event)
+    private fun updateCoverArt() {
+        val art = currentCoverArt
+        if (art.isNullOrBlank()) {
+            albumCoverView.setImageResource(R.drawable.ic_song_big)
+            backdropView.setImageDrawable(null)
+            return
+        }
+        lifecycleScope.launch {
+            val cover = withContext(Dispatchers.IO) {
+                try { AudioUtil.readCoverBitmap(Uri.decode(art), 512) } catch (_: Throwable) { null }
+            }
+            if (cover == null) {
+                albumCoverView.setImageResource(R.drawable.ic_song_big)
+                backdropView.setImageDrawable(null)
+            } else {
+                albumCoverView.setImageBitmap(cover)
+                try {
+                    UiTools.blurView(backdropView, cover, 15F, Color.argb(140, 7, 10, 16))
+                } catch (_: Throwable) {
+                    backdropView.setImageBitmap(cover)
+                }
+            }
+        }
     }
 
-    override fun stop() {
-        model.stop()
+    private fun cycleVisualizer() {
+        visualizerView.style = visualizerView.style.next()
+        Settings.getInstance(this).putSingle(PREF_VIZ_STYLE, visualizerView.style.name)
+        updateVizLabel()
+    }
+
+    private fun updateVizLabel() {
+        val st = visualizerView.style
+        btnVizTop.text = if (st == ObsidianVisualizerView.Style.OFF) "✦  Viz: Off" else "✦  ${st.label}"
+        btnVizTop.setTextColor(if (st == ObsidianVisualizerView.Style.OFF) Color.parseColor("#94A3B8") else Color.parseColor("#38BDF8"))
+    }
+
+    private fun toggleShuffle() {
+        shuffling = !shuffling
+        val medias = model.medias?.toMutableList() ?: return
+        if (shuffling) medias.shuffle() else medias.sortWith(MediaComparators.BY_TRACK_NUMBER)
+        model.load(medias, 0)
+        btnShuffle.text = if (shuffling) "⇄  Shuffle: On" else "⇄  Shuffle"
+        btnShuffle.setTextColor(if (shuffling) Color.parseColor("#38BDF8") else Color.parseColor("#94A3B8"))
+    }
+
+    private fun cycleRepeat() {
+        model.repeatType = when (model.repeatType) {
+            PlaybackStateCompat.REPEAT_MODE_NONE -> PlaybackStateCompat.REPEAT_MODE_ALL
+            PlaybackStateCompat.REPEAT_MODE_ALL -> PlaybackStateCompat.REPEAT_MODE_ONE
+            else -> PlaybackStateCompat.REPEAT_MODE_NONE
+        }
+        updateRepeatButton()
+    }
+
+    private fun updateRepeatButton() {
+        when (model.repeatType) {
+            PlaybackStateCompat.REPEAT_MODE_ALL -> {
+                btnRepeat.text = "↻  Repeat: All"
+                btnRepeat.setTextColor(Color.parseColor("#38BDF8"))
+            }
+            PlaybackStateCompat.REPEAT_MODE_ONE -> {
+                btnRepeat.text = "↻  Repeat: One"
+                btnRepeat.setTextColor(Color.parseColor("#38BDF8"))
+            }
+            else -> {
+                btnRepeat.text = "↻  Repeat: Off"
+                btnRepeat.setTextColor(Color.parseColor("#94A3B8"))
+            }
+        }
+    }
+
+    private fun stopAndExit() {
+        visualizerView.isPlayingAudio = false
+        try { model.stop() } catch (_: Throwable) {}
         finish()
     }
 
-    override fun seek(delta: Int) {
-        val time = model.getTime().toInt() + delta
-        if (time < 0 || time > model.length) return
-        model.setTime(time.toLong())
-    }
-
-    override fun isReady() = true
-
-    override fun isReadyForDirectional() = true
-
-    override fun showAdvancedOptions() {
-        showAdvancedOptions(null)
-    }
-
-    override fun previous() {
-        model.previous(false)
-    }
-
-    override fun next() {
-        model.next()
-    }
-
-    override fun togglePlayPause() {
-        model.togglePlayPause()
-    }
-
-    override fun showEqualizer() {
-        EqualizerFragmentDialog().show(supportFragmentManager, "equalizer")
-    }
-
-    override fun increaseRate() {
-        model.service?.increaseRate()
-    }
-
-    override fun decreaseRate() {
-        model.service?.decreaseRate()
-    }
-
-    override fun resetRate() {
-        model.service?.resetRate()
-    }
-
-    override fun bookmark() {
-        bookmarkModel.addBookmark(this)
-        UiTools.snackerConfirm(this, getString(org.videolan.vlc.R.string.bookmark_added), confirmMessage = org.videolan.vlc.R.string.show) {
-            showBookmarks()
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        return when (keyCode) {
+            KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE,
+            KeyEvent.KEYCODE_MEDIA_PLAY,
+            KeyEvent.KEYCODE_MEDIA_PAUSE -> {
+                model.togglePlayPause()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_STOP -> {
+                stopAndExit()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_NEXT,
+            KeyEvent.KEYCODE_MEDIA_FAST_FORWARD -> {
+                model.next()
+                true
+            }
+            KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+            KeyEvent.KEYCODE_MEDIA_REWIND -> {
+                model.previous(false)
+                true
+            }
+            else -> super.onKeyDown(keyCode, event)
         }
     }
 
-    fun playSelection() {
-        model.play(adapter.selectedItem)
+    override fun onDestroy() {
+        super.onDestroy()
+        visualizerView.isPlayingAudio = false
+        service?.removeCallback(this)
     }
 
-    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
-        //Check for a joystick event
-        if (event.source and InputDevice.SOURCE_JOYSTICK != InputDevice.SOURCE_JOYSTICK || event.action != MotionEvent.ACTION_MOVE)
-            return false
+    // Kept for PlaylistAdapter compatibility
+    fun playSelection() {}
+    fun onUpdateFinished() { updateCurrentTrackHighlight() }
 
-        val inputDevice = event.device
-
-        val dpadx = event.getAxisValue(MotionEvent.AXIS_HAT_X).absoluteValue
-        val dpady = event.getAxisValue(MotionEvent.AXIS_HAT_Y).absoluteValue
-        if (inputDevice == null || dpadx == 1.0f || dpady == 1.0f) return false
-
-        val x = AndroidDevices.getCenteredAxis(event, inputDevice, MotionEvent.AXIS_X)
-
-        if (x.absoluteValue > 0.3f && System.currentTimeMillis() - lastMove > JOYSTICK_INPUT_DELAY) {
-            seek(if (x > 0.0f) 10000 else -10000)
-            lastMove = System.currentTimeMillis()
-            return true
-        }
-        return true
-    }
-
-    fun onClick(v: View) {
-        when (v.id) {
-            R.id.button_play -> togglePlayPause()
-            R.id.button_next -> next()
-            R.id.button_previous -> previous()
-            R.id.button_repeat -> switchRepeatMode()
-            R.id.button_shuffle -> setShuffleMode(!shuffling)
-            R.id.button_more -> showAdvancedOptions(v)
-        }
-    }
-
-    private fun showAdvancedOptions(@Suppress("UNUSED_PARAMETER") v: View?) {
-        if (optionsDelegate == null) {
-            val service = model.service ?: return
-            optionsDelegate = PlayerOptionsDelegate(this, service, false)
-            optionsDelegate?.setBookmarkClickedListener {
-                lifecycleScope.launch { if (!showPinIfNeeded()) showBookmarks() }
+    override fun refresh() {}
+    override fun update() {}
+    override fun onMediaEvent(event: IMedia.Event) {}
+    override fun onMediaPlayerEvent(event: MediaPlayer.Event) {
+        when (event.type) {
+            MediaPlayer.Event.Playing -> {
+                playbackStarted = true
+                visualizerView.isPlayingAudio = true
+            }
+            MediaPlayer.Event.Paused,
+            MediaPlayer.Event.Stopped -> {
+                visualizerView.isPlayingAudio = false
             }
         }
-        optionsDelegate?.show()
     }
 
-    /**
-     * Show the bookmarks and initialize the delegate if needed
-     */
-    private fun showBookmarks() {
-        model.service?.let {
-            if (!this::bookmarkListDelegate.isInitialized) {
-                bookmarkListDelegate = BookmarkListDelegate(this, it, bookmarkModel, false)
-                bookmarkListDelegate.visibilityListener = {
-                    if (bookmarkListDelegate.visible) bookmarkListDelegate.rootView.requestFocus()
-                    binding.playlist.descendantFocusability = if (bookmarkListDelegate.visible) ViewGroup.FOCUS_BLOCK_DESCENDANTS else ViewGroup.FOCUS_AFTER_DESCENDANTS
-                    binding.playlist.isFocusable = !bookmarkListDelegate.visible
-                    binding.sleepQuickAction.isFocusable = !bookmarkListDelegate.visible
-                    binding.playbackSpeedQuickAction.isFocusable = !bookmarkListDelegate.visible
+    private class QueueAdapter(
+        private val onTrackClick: (Int) -> Unit
+    ) : RecyclerView.Adapter<QueueAdapter.VH>() {
+
+        private val items = ArrayList<MediaWrapper>()
+        private var activeIndex = -1
+
+        fun submit(list: List<MediaWrapper>) {
+            items.clear()
+            items.addAll(list)
+            notifyDataSetChanged()
+        }
+
+        fun setActiveIndex(idx: Int) {
+            if (idx == activeIndex) return
+            val prev = activeIndex
+            activeIndex = idx
+            if (prev in items.indices) notifyItemChanged(prev)
+            if (idx in items.indices) notifyItemChanged(idx)
+        }
+
+        override fun getItemCount(): Int = items.size
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): VH {
+            val v = LayoutInflater.from(parent.context)
+                .inflate(R.layout.tv_obsidian_queue_item, parent, false)
+            return VH(v)
+        }
+
+        override fun onBindViewHolder(holder: VH, position: Int) {
+            holder.bind(items[position], position, position == activeIndex)
+        }
+
+        inner class VH(view: View) : RecyclerView.ViewHolder(view) {
+            private val idxView: TextView = view.findViewById(R.id.queue_index)
+            private val titleView: TextView = view.findViewById(R.id.queue_title)
+            private val artistView: TextView = view.findViewById(R.id.queue_artist)
+            private val durView: TextView = view.findViewById(R.id.queue_duration)
+
+            fun bind(mw: MediaWrapper, pos: Int, active: Boolean) {
+                itemView.isSelected = active
+                idxView.text = if (active) "▶" else "${pos + 1}"
+                idxView.setTextColor(if (active) Color.parseColor("#38BDF8") else Color.parseColor("#64748B"))
+                titleView.text = mw.title?.takeIf { it.isNotBlank() } ?: mw.fileName ?: "Track ${pos + 1}"
+                titleView.setTextColor(if (active) Color.parseColor("#38BDF8") else Color.parseColor("#E2E8F0"))
+
+                val sub = mw.artistName?.takeIf { it.isNotBlank() } ?: mw.albumName?.takeIf { it.isNotBlank() } ?: ""
+                if (sub.isNotBlank()) {
+                    artistView.text = sub
+                    artistView.visibility = View.VISIBLE
+                } else {
+                    artistView.visibility = View.GONE
                 }
-                bookmarkListDelegate.seekListener = { forward, long ->
-                    model.jump(forward, long, this)
-                }
-                bookmarkListDelegate.markerContainer = binding.bookmarkMarkerContainer
+                durView.text = if (mw.length > 0) Tools.millisToString(mw.length) else ""
+                itemView.setOnClickListener { onTrackClick(pos) }
             }
-            bookmarkListDelegate.show()
-        }
-    }
-
-    private fun setShuffleMode(shuffle: Boolean) {
-        shuffling = shuffle
-        val medias = model.medias?.toMutableList() ?: return
-        if (shuffle)
-            medias.shuffle()
-        else
-            medias.sortWith(MediaComparators.BY_TRACK_NUMBER)
-        model.load(medias, 0)
-    }
-
-    private fun updateRepeatMode() {
-        when (model.repeatType) {
-            PlaybackStateCompat.REPEAT_MODE_ALL -> {
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_all_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_all)
-            }
-            PlaybackStateCompat.REPEAT_MODE_ONE -> {
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_one_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_single)
-            }
-            PlaybackStateCompat.REPEAT_MODE_NONE -> {
-                model.repeatType = PlaybackStateCompat.REPEAT_MODE_NONE
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_none)
-            }
-        }
-    }
-
-    private fun switchRepeatMode() {
-        when (model.repeatType) {
-            PlaybackStateCompat.REPEAT_MODE_NONE -> {
-                model.repeatType = PlaybackStateCompat.REPEAT_MODE_ALL
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_all_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_all)
-            }
-            PlaybackStateCompat.REPEAT_MODE_ALL -> {
-                model.repeatType = PlaybackStateCompat.REPEAT_MODE_ONE
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_one_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_single)
-            }
-            PlaybackStateCompat.REPEAT_MODE_ONE -> {
-                model.repeatType = PlaybackStateCompat.REPEAT_MODE_NONE
-                binding.buttonRepeat.setImageResource(R.drawable.ic_repeat_audio)
-                binding.buttonRepeat.contentDescription = getString(R.string.repeat_none)
-            }
-        }
-    }
-
-    fun onUpdateFinished() {
-        binding.root.post {
-            val position = model.currentMediaPosition
-            if (position < 0) return@post
-            adapter.setSelection(position)
-            val first = (binding.playlist.layoutManager as LinearLayoutManager).findFirstCompletelyVisibleItemPosition()
-            val last = (binding.playlist.layoutManager as LinearLayoutManager).findLastCompletelyVisibleItemPosition()
-            if (position < first || position > last) binding.playlist.smoothScrollToPosition(position)
         }
     }
 
     companion object {
         const val TAG = "VLC/AudioPlayerActivity"
-
         const val MEDIA_LIST = "media_list"
         const val MEDIA_PLAYLIST = "media_playlist"
         const val MEDIA_POSITION = "media_position"
-
-        //PAD navigation
-        private const val JOYSTICK_INPUT_DELAY = 300
-    }
-
-    override fun update() { }
-
-    override fun onMediaEvent(event: IMedia.Event) { }
-
-    override fun onMediaPlayerEvent(event: MediaPlayer.Event) {
-        when (event.type) {
-            MediaPlayer.Event.Playing -> {
-                playbackStarted = true
-            }
-        }
-    }
-
-    override fun onResumeToVideoClick() {
-        model.currentMediaWrapper?.let {
-            if (PlaybackService.hasRenderer()) VideoPlayerActivity.startOpened(
-                this,
-                it.uri, model.currentMediaPosition
-            )
-            else if (hasMedia()) {
-                it.removeFlags(MediaWrapper.MEDIA_FORCE_AUDIO)
-                lifecycleScope.launch(start = CoroutineStart.UNDISPATCHED) { model.switchToVideo() }
-                finish()
-            }
-        }
+        private const val PREF_VIZ_STYLE = "vlc4mvc_audio_viz_style"
     }
 }

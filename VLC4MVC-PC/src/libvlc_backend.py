@@ -139,8 +139,14 @@ class LibVlcBackend:
         self._mp = None
         self._hwnd = None
         self._inst_cfg = None
+        self._viz_dll = None
+        self._viz_fn = None
+        self._viz_bands_buf = (ctypes.c_float * 48)()
+        self._viz_wave_buf = (ctypes.c_float * 64)()
+        self._viz_levels_buf = (ctypes.c_float * 4)()
+        self._viz_seq_buf = ctypes.c_uint32(0)
         self.set_sub_scale(self.sub_scale)
-        self._ensure_instance(use_mvc=True, output_mode=3, swap_eyes=False, passthrough=passthrough, bd_menu=False)
+        self._ensure_instance(use_mvc=True, output_mode=3, swap_eyes=False, passthrough=passthrough, bd_menu=False, audio_viz=False)
 
     def _set_process_env(self, key: str, value: str):
         os.environ[key] = value
@@ -236,9 +242,9 @@ class LibVlcBackend:
         d.libvlc_media_player_set_title.argtypes = [c_vp, c_i]
 
     def _ensure_instance(
-        self, use_mvc: bool, output_mode: int, swap_eyes: bool, passthrough: bool, bd_menu: bool = False
+        self, use_mvc: bool, output_mode: int, swap_eyes: bool, passthrough: bool, bd_menu: bool = False, audio_viz: bool = False
     ):
-        cfg = (bool(use_mvc), int(output_mode), bool(swap_eyes), bool(passthrough), bool(bd_menu))
+        cfg = (bool(use_mvc), int(output_mode), bool(swap_eyes), bool(passthrough), bool(bd_menu), bool(audio_viz))
         if self._inst is not None and self._inst_cfg == cfg:
             return
         if self._mp:
@@ -251,15 +257,18 @@ class LibVlcBackend:
 
         self.passthrough = passthrough
         self._inst_cfg = cfg
+        eff_passthrough = passthrough and (not audio_viz)
         args = [
             b"--no-plugins-cache",
             b"--no-video-title-show",
             b"--no-osd",
             f"--sub-text-scale={self.sub_scale}".encode("utf-8"),
             b"--aout=mmdevice",
-            b"--mmdevice-passthrough=2" if passthrough else b"--mmdevice-passthrough=0",
-            b"--spdif" if passthrough else b"--no-spdif",
+            b"--mmdevice-passthrough=2" if eff_passthrough else b"--mmdevice-passthrough=0",
+            b"--spdif" if eff_passthrough else b"--no-spdif",
         ]
+        if audio_viz:
+            args.append(b"--audio-visual=vlc4mvc_viz")
         if bd_menu:
             args.append(b"--no-vlc4mvc-bd3d-auto")
             args.append(b"--bluray-menu")
@@ -267,7 +276,7 @@ class LibVlcBackend:
             args.append(b"--vlc4mvc-bd3d-auto")
             args.append(b"--no-bluray-menu")
 
-        if use_mvc:
+        if use_mvc and not audio_viz:
             args.append(b"--codec=vlc4mvc,any")
             args.append(f"--vlc4mvc-output={output_mode}".encode("utf-8"))
             args.append(b"--vlc4mvc-swap-eyes" if swap_eyes else b"--no-vlc4mvc-swap-eyes")
@@ -291,8 +300,45 @@ class LibVlcBackend:
     def set_passthrough(self, enabled: bool):
         if enabled == self.passthrough:
             return
-        use_mvc, out_m, swap, _, bd_m = self._inst_cfg or (True, 3, False, enabled, False)
-        self._ensure_instance(use_mvc, out_m, swap, enabled, bd_m)
+        use_mvc, out_m, swap, _, bd_m, viz = self._inst_cfg or (True, 3, False, enabled, False, False)
+        self._ensure_instance(use_mvc, out_m, swap, enabled, bd_m, viz)
+
+    def get_viz_snapshot(self):
+        """Read lock-free 48-band FFT spectrum, 64-pt waveform, and 4-band RMS from libvlc4mvc_viz_plugin.dll."""
+        if self._viz_fn is None:
+            viz_dll_path = os.path.join(self.plugin_root, "audio_filter", "libvlc4mvc_viz_plugin.dll")
+            if not os.path.isfile(viz_dll_path):
+                return None
+            try:
+                self._viz_dll = ctypes.CDLL(viz_dll_path)
+                fn = self._viz_dll.vlc4mvc_viz_get_snapshot
+                fn.argtypes = [
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_float),
+                    ctypes.POINTER(ctypes.c_uint32),
+                ]
+                fn.restype = ctypes.c_int
+                self._viz_fn = fn
+            except Exception:
+                return None
+        try:
+            ok = self._viz_fn(
+                self._viz_bands_buf,
+                self._viz_wave_buf,
+                self._viz_levels_buf,
+                ctypes.byref(self._viz_seq_buf),
+            )
+            if not ok:
+                return None
+            return (
+                list(self._viz_bands_buf),
+                list(self._viz_wave_buf),
+                list(self._viz_levels_buf),
+                int(self._viz_seq_buf.value),
+            )
+        except Exception:
+            return None
 
     def navigate(self, action: int):
         """Send Blu-ray menu navigation: 0=Activate, 1=Up, 2=Down, 3=Left, 4=Right, 5=Pop-Up."""
@@ -307,19 +353,22 @@ class LibVlcBackend:
         swap_eyes: bool = False,
         start_ms: int = 0,
         bd_menu: bool = False,
+        audio_viz: bool = False,
     ):
         self._set_process_env("VLC4MVC_ACTIVE", "0")
         self._set_process_env("VLC4MVC_ACTIVE_MODE", "-1")
         self._set_process_env("VLC4MVC_SWAP_EYES", "1" if swap_eyes else "0")
         self._set_process_env("VLC4MVC_SUB_SCALE", str(self.sub_scale))
         is_iso = path.lower().endswith(".iso")
-        use_menu = bool(bd_menu and is_iso)
-        self._ensure_instance(use_mvc, output_mode, swap_eyes, self.passthrough, use_menu)
+        use_menu = bool(bd_menu and is_iso and not audio_viz)
+        self._ensure_instance(use_mvc, output_mode, swap_eyes, self.passthrough, use_menu, audio_viz)
         media = self._dll.libvlc_media_new_path(self._inst, path.encode("utf-8"))
         if not media:
             return
         if start_ms > 1500 and not use_menu:
             self._dll.libvlc_media_add_option(media, f":start-time={start_ms / 1000.0:.3f}".encode("utf-8"))
+        if audio_viz:
+            self._dll.libvlc_media_add_option(media, b":audio-visual=vlc4mvc_viz")
         self._dll.libvlc_media_player_set_media(self._mp, media)
         self._dll.libvlc_media_release(media)
         self._dll.libvlc_media_player_play(self._mp)

@@ -211,6 +211,7 @@ object VLCOptions {
                 options.add("--sout-chromecast-conversion-quality=" + pref.getString(KEY_CASTING_QUALITY, "2")!!)
             }
             options.add("--sout-keep")
+            options.add("--audio-visual=vlc4mvc_viz")
 
             val customOptions = pref.getString(KEY_CUSTOM_LIBVLC_OPTIONS, null)
             if (!customOptions.isNullOrEmpty()) {
@@ -339,8 +340,19 @@ object VLCOptions {
             media.addOption(":sout-chromecast-audio-passthrough=" + prefs.getBoolean(KEY_CASTING_PASSTHROUGH, true))
             media.addOption(":sout-chromecast-conversion-quality=" + prefs.getString(KEY_CASTING_QUALITY, "2")!!)
         }
-        val vlc4mvcOutput = prefs.getString("vlc4mvc_output_mode", "0") ?: "0"
-        media.addOption(":vlc4mvc-output=$vlc4mvcOutput")
+        // For audio-only files, decode to PCM so vlc4mvc_viz FFT visualizer receives samples
+        // (video files keep HDMI Atmos/TrueHD/DTS-HD bitstream passthrough untouched).
+        val uriLower = (media.uri?.path ?: media.uri?.toString() ?: "").lowercase()
+        val isAudioExt = uriLower.endsWith(".mp3") || uriLower.endsWith(".flac") || uriLower.endsWith(".wav") ||
+            uriLower.endsWith(".m4a") || uriLower.endsWith(".aac") || uriLower.endsWith(".ogg") ||
+            uriLower.endsWith(".opus") || uriLower.endsWith(".wma") || uriLower.endsWith(".alac") ||
+            uriLower.endsWith(".aiff") || uriLower.endsWith(".aif") || uriLower.endsWith(".ape") ||
+            uriLower.endsWith(".dsf") || uriLower.endsWith(".dff") || uriLower.endsWith(".wv") ||
+            uriLower.endsWith(".mka") || uriLower.endsWith(".ac3") || uriLower.endsWith(".dts") ||
+            uriLower.endsWith(".eac3") || uriLower.endsWith(".thd") || uriLower.endsWith(".pcm")
+        if (noVideo || isAudioExt) {
+            media.addOption(":no-spdif")
+        }
         if (prefs.getBoolean("vlc4mvc_swap_eyes", false)) media.addOption(":vlc4mvc-swap-eyes")
         else media.addOption(":no-vlc4mvc-swap-eyes")
         val subScale = prefs.getString("vlc4mvc_sub_scale", "100") ?: "100"

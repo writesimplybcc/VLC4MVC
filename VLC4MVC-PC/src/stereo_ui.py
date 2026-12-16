@@ -45,11 +45,14 @@ class StereoUiController(QtCore.QObject):
             self.modeChanged.emit(new_mode)
 
     def on_stream_detected(self, is_mvc_3d: bool, native_output_mode: int = -1):
-        if self.force_2d_next or not is_mvc_3d:
-            self.set_mode("OFF")
-            return
-        fmt = output_mode_to_stereo(native_output_mode) if native_output_mode >= 0 else self.preferred_format()
-        self.set_mode(fmt if fmt != "OFF" else "OFF")
+        # Main-page 3D UI toggle is strictly user-controlled:
+        # - Toggle ON:  UI stays in 3D (TAB/SBS/FP), 3D movies play 3D, 2D movies play 2D.
+        # - Toggle OFF: UI stays in 2D, 3D movies play 3D in user's format, 2D movies play 2D.
+        # Only update the active 3D UI projection format if the user already has 3D UI turned ON.
+        if self._mode != "OFF" and is_mvc_3d and native_output_mode >= 0:
+            fmt = output_mode_to_stereo(native_output_mode)
+            if fmt != "OFF":
+                self.set_mode(fmt)
 
     def toggle_manual(self) -> str:
         if self._mode == "OFF":
