@@ -292,12 +292,30 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
         )
 
     def _paint_bitstream(self, p: QtGui.QPainter, w: float, h: float):
-        """Clean Bitstream Passthrough centerpiece: centered album art + slow breathing cyan/indigo aura + pill."""
+        """Bitstream Passthrough centerpiece: aspect-preserving cover art + breathing aura + pill."""
         cx = w * 0.5
-        cy = h * 0.46
         pulse = 0.5 + 0.5 * math.sin(self._phase * 0.55)
-        art_size = max(140.0, min(w * 0.42, h * 0.58))
-        halo_r = art_size * (0.72 + pulse * 0.10)
+        pill_h = 28.0
+        pill_gap = 18.0
+        pad_top = 24.0
+        pad_bot = 22.0
+        max_w = w * 0.82
+        max_h = max(140.0, h - pad_top - pad_bot - pill_h - pill_gap)
+
+        pix = self._cover_pixmap
+        if pix and not pix.isNull():
+            iw, ih = float(pix.width()), float(pix.height())
+            fit_scale = min(max_w / iw, max_h / ih)
+            # Shrink if larger than panel; cap upscale at 1.35x so tiny covers only blow up slightly
+            scale = min(fit_scale, 1.35)
+            draw_w, draw_h = iw * scale, ih * scale
+        else:
+            draw_w = draw_h = min(max_w, max_h) * 0.72
+
+        total_h = draw_h + pill_gap + pill_h
+        top_y = (h - total_h) * 0.5
+        cy = top_y + draw_h * 0.5
+        halo_r = max(draw_w, draw_h) * (0.68 + pulse * 0.08)
 
         halo = QtGui.QRadialGradient(cx, cy, halo_r)
         halo.setColorAt(0.0, QtGui.QColor(56, 189, 248, int(65 + pulse * 45)))
@@ -307,19 +325,17 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
         p.setBrush(halo)
         p.drawEllipse(QtCore.QPointF(cx, cy), halo_r, halo_r)
 
-        art_rect = QtCore.QRectF(cx - art_size * 0.5, cy - art_size * 0.5, art_size, art_size)
+        art_rect = QtCore.QRectF(cx - draw_w * 0.5, top_y, draw_w, draw_h)
         path = QtGui.QPainterPath()
         path.addRoundedRect(art_rect, 14.0, 14.0)
         p.save()
         p.setClipPath(path)
-        if self._cover_pixmap and not self._cover_pixmap.isNull():
-            scaled = self._cover_pixmap.scaled(
-                int(art_size), int(art_size),
-                QtCore.Qt.KeepAspectRatioByExpanding, QtCore.Qt.SmoothTransformation,
+        if pix and not pix.isNull():
+            scaled = pix.scaled(
+                int(round(draw_w)), int(round(draw_h)),
+                QtCore.Qt.KeepAspectRatio, QtCore.Qt.SmoothTransformation,
             )
-            sx = (scaled.width() - int(art_size)) // 2
-            sy = (scaled.height() - int(art_size)) // 2
-            p.drawPixmap(art_rect.topLeft(), scaled, QtCore.QRect(sx, sy, int(art_size), int(art_size)))
+            p.drawPixmap(art_rect, scaled, QtCore.QRectF(scaled.rect()))
         else:
             p.fillRect(art_rect, QtGui.QColor(15, 23, 42, 235))
             p.setPen(QtGui.QColor("#7DD3FC"))
@@ -337,9 +353,7 @@ class ObsidianVisualizerCanvas(QtWidgets.QWidget):
         fm = QtGui.QFontMetricsF(font)
         tw = fm.horizontalAdvance(self._bitstream_label)
         pill_w = min(w - 40.0, tw + 34.0)
-        pill_h = 28.0
-        pill_y = art_rect.bottom() + 18.0
-        pill_rect = QtCore.QRectF(cx - pill_w * 0.5, pill_y, pill_w, pill_h)
+        pill_rect = QtCore.QRectF(cx - pill_w * 0.5, art_rect.bottom() + pill_gap, pill_w, pill_h)
         p.setBrush(QtGui.QColor(12, 42, 66, 200))
         p.setPen(QtGui.QPen(QtGui.QColor(56, 189, 248, 150), 1.1))
         p.drawRoundedRect(pill_rect, 14.0, 14.0)

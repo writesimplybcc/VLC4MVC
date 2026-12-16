@@ -320,15 +320,38 @@ class ObsidianVisualizerView @JvmOverloads constructor(
 
     private fun drawBitstreamCenterpiece(canvas: Canvas, w: Float, h: Float) {
         val cx = w * 0.5f
-        val topReserve = h * 0.22f
-        val bottomReserve = h * 0.16f
-        val availH = max(120f, h - topReserve - bottomReserve)
-        val artSize = min(w * 0.44f, availH * 0.80f).coerceAtLeast(110f)
-        val cy = topReserve + availH * 0.47f
+        val density = resources.displayMetrics.density
+        val topReserve = max(h * 0.16f, 64f * density)
+        val pillH = 24f * density
+        val pillGap = 12f * density
+        val padBot = 14f * density
+        val maxW = w * 0.82f
+        val maxH = max(120f, h - topReserve - padBot - pillH - pillGap)
+
+        val bmp = coverBitmap
+        val drawW: Float
+        val drawH: Float
+        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+            val bw = bmp.width.toFloat()
+            val bh = bmp.height.toFloat()
+            // Preserve native aspect ratio without cropping; shrink to fit panel or upscale gently (<= 1.35x)
+            val fitScale = min(maxW / bw, maxH / bh)
+            val scale = min(fitScale, 1.35f)
+            drawW = bw * scale
+            drawH = bh * scale
+        } else {
+            val side = min(maxW, maxH) * 0.72f
+            drawW = side
+            drawH = side
+        }
+
+        val totalH = drawH + pillGap + pillH
+        val topY = topReserve + max(0f, (h - topReserve - padBot - totalH) * 0.5f)
+        val cy = topY + drawH * 0.5f
 
         // Slow-breathing cyan/indigo circular halo behind album art
         val pulse = (0.5f + 0.5f * sin(phase)).coerceIn(0f, 1f)
-        val haloR = artSize * (0.72f + pulse * 0.10f)
+        val haloR = max(drawW, drawH) * (0.68f + pulse * 0.08f)
         glowPaint.shader = RadialGradient(
             cx, cy, max(12f, haloR),
             intArrayOf(
@@ -341,26 +364,20 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         )
         canvas.drawCircle(cx, cy, haloR, glowPaint)
 
-        // Centered rounded-square album art
-        artRect.set(cx - artSize * 0.5f, cy - artSize * 0.5f, cx + artSize * 0.5f, cy + artSize * 0.5f)
-        val corner = min(22f, artSize * 0.08f)
+        // Aspect-preserving uncropped album art
+        artRect.set(cx - drawW * 0.5f, topY, cx + drawW * 0.5f, topY + drawH)
+        val corner = min(18f * density, min(drawW, drawH) * 0.06f)
         artClipPath.reset()
         artClipPath.addRoundRect(artRect, corner, corner, Path.Direction.CW)
 
         canvas.save()
         canvas.clipPath(artClipPath)
-        val bmp = coverBitmap
-        if (bmp != null && !bmp.isRecycled) {
-            val bw = bmp.width
-            val bh = bmp.height
-            val side = min(bw, bh)
-            val sx = (bw - side) / 2
-            val sy = (bh - side) / 2
-            artSrcRect.set(sx, sy, sx + side, sy + side)
+        if (bmp != null && !bmp.isRecycled && bmp.width > 0 && bmp.height > 0) {
+            artSrcRect.set(0, 0, bmp.width, bmp.height)
             canvas.drawBitmap(bmp, artSrcRect, artRect, artPaint)
         } else {
             canvas.drawRect(artRect, artBgPaint)
-            noteTextPaint.textSize = artSize * 0.34f
+            noteTextPaint.textSize = min(drawW, drawH) * 0.34f
             val fm = noteTextPaint.fontMetrics
             val textY = cy - (fm.ascent + fm.descent) * 0.5f
             canvas.drawText("♪", cx, textY, noteTextPaint)
@@ -369,13 +386,11 @@ class ObsidianVisualizerView @JvmOverloads constructor(
         canvas.drawRoundRect(artRect, corner, corner, artBorderPaint)
 
         // Status pill underneath album art
-        val density = resources.displayMetrics.density
-        pillTextPaint.textSize = 11.0f * density
+        pillTextPaint.textSize = 10.5f * density
         val label = bitstreamLabel
         val textW = pillTextPaint.measureText(label)
-        val pillW = min(w - 32f * density, textW + 28f * density)
-        val pillH = 26f * density
-        val pillTop = min(h - pillH - 12f * density, artRect.bottom + 14f * density)
+        val pillW = min(w - 28f * density, textW + 26f * density)
+        val pillTop = min(h - pillH - 8f * density, artRect.bottom + pillGap)
         pillRect.set(cx - pillW * 0.5f, pillTop, cx + pillW * 0.5f, pillTop + pillH)
         canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBgPaint)
         canvas.drawRoundRect(pillRect, pillH * 0.5f, pillH * 0.5f, pillBorderPaint)

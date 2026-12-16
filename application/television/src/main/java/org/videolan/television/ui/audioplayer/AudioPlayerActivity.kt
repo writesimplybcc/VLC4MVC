@@ -301,7 +301,7 @@ class AudioPlayerActivity : BaseTvActivity(), PlaybackService.Callback {
         }
         lifecycleScope.launch {
             val cover = withContext(Dispatchers.IO) {
-                try { AudioUtil.readCoverBitmap(Uri.decode(artMrl), 512) } catch (_: Throwable) { null }
+                try { AudioUtil.readCoverBitmap(Uri.decode(artMrl), 1080) } catch (_: Throwable) { null }
             }
             if (cover == null) {
                 albumCoverView.setImageResource(R.drawable.ic_song_big)
