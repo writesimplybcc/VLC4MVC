@@ -1,0 +1,158 @@
+From 2d021316a4c0ea60135ff67d767687839c9d5331 Mon Sep 17 00:00:00 2001
+From: writesimplybcc <writesimply.bcc@gmail.com>
+Date: Fri, 18 Dec 2026 17:57:54 +0800
+Subject: [PATCH] VLC4MVC: prevent NVDEC DPB smearing on 48fps HFR (4MB input
+ buffer, drain retry, IDR resync)
+
+---
+ modules/codec/vlc4mvc.c | 42 ++++++++++++++++++++++++++++++++++-------
+ 1 file changed, 35 insertions(+), 7 deletions(-)
+
+diff --git a/modules/codec/vlc4mvc.c b/modules/codec/vlc4mvc.c
+index e8661e4ef3..c01e1a1685 100644
+--- a/modules/codec/vlc4mvc.c
++++ b/modules/codec/vlc4mvc.c
+@@ -176,6 +176,7 @@ struct decoder_sys_t
+     bool                b_hw_base_req;
+     bool                b_hw_active;
+     bool                b_hw_fmt_ready;
++    bool                b_hw_wait_idr;
+     HwMediaNdkApi       hw_api;
+     AMediaCodec        *hw_codec;
+     int                 hw_w, hw_h;
+@@ -226,6 +227,7 @@ static void FlushDecoder(decoder_t *p_dec)
+         if (p_sys->b_hw_active)
+         {
+             HwClearQueues(p_sys);
++            p_sys->b_hw_wait_idr = false;
+             if (p_sys->hw_codec)
+                 p_sys->hw_api.flush(p_sys->hw_codec);
+         }
+@@ -812,6 +814,7 @@ static bool HwInit(decoder_t *p_dec)
+     p_sys->hw_api.formatSetInt32(fmt, "width", init_w);
+     p_sys->hw_api.formatSetInt32(fmt, "height", init_h);
+     p_sys->hw_api.formatSetInt32(fmt, "color-format", HW_COLOR_FORMAT_YUV420_FLEXIBLE);
++    p_sys->hw_api.formatSetInt32(fmt, "max-input-size", 4 * 1024 * 1024);
+ 
+     int32_t st = p_sys->hw_api.configure(p_sys->hw_codec, fmt, NULL, NULL, 0);
+     p_sys->hw_api.formatDelete(fmt);
+@@ -832,6 +835,7 @@ static bool HwInit(decoder_t *p_dec)
+ 
+     p_sys->b_hw_active = true;
+     p_sys->b_hw_fmt_ready = false;
++    p_sys->b_hw_wait_idr = false;
+     p_sys->hw_key_seq = 0;
+     p_sys->hw_cache_seq = 0;
+     msg_Info(p_dec, "VLC4MVC: Tier-2 Hybrid Hardware NVDEC Base-View enabled (%dx%d)", init_w, init_h);
+@@ -1081,25 +1085,26 @@ static bool HwQueueAnnexB(decoder_t *p_dec, const uint8_t *data, size_t len, int
+     if (!p_sys->b_hw_active || !p_sys->hw_codec)
+         return false;
+ 
+-    for (int attempt = 0; attempt < 40; attempt++)
++    for (int attempt = 0; attempt < 120; attempt++)
+     {
+         /* Fast path on attempt 0: feed NVDEC immediately BEFORE pumping FIFO so
+          * NVDEC decodes the new Base frame in parallel with CPU View-1 work! */
+         if (attempt > 0)
+         {
+-            HwDrainOutputs(p_dec, 0);
++            HwDrainOutputs(p_dec, (attempt > 4) ? 1000 : 0);
+             if (!p_sys->b_hw_active)
+                 return false;
+             HwPumpFifo(p_dec, false);
+         }
+ 
+-        ssize_t idx = p_sys->hw_api.dequeueInputBuffer(p_sys->hw_codec, (attempt == 0) ? 0 : 1000);
++        ssize_t idx = p_sys->hw_api.dequeueInputBuffer(p_sys->hw_codec, (attempt == 0) ? 0 : 2000);
+         if (idx >= 0)
+         {
+             size_t bsz = 0;
+             uint8_t *ibuf = p_sys->hw_api.getInputBuffer(p_sys->hw_codec, (size_t)idx, &bsz);
+             if (len > 0 && (!ibuf || len > bsz))
+             {
++                msg_Warn(p_dec, "VLC4MVC: NVDEC input buffer too small (%zu > %zu), resyncing on next IDR", len, bsz);
+                 p_sys->hw_api.queueInputBuffer(p_sys->hw_codec, (size_t)idx, 0, 0, (uint64_t)hw_key, 0);
+                 return false;
+             }
+@@ -1109,14 +1114,16 @@ static bool HwQueueAnnexB(decoder_t *p_dec, const uint8_t *data, size_t len, int
+             return (st == 0);
+         }
+     }
++    msg_Warn(p_dec, "VLC4MVC: NVDEC input queue timed out (%zu bytes), resyncing on next IDR", len);
+     return false;
+ }
+ 
+ /* Extract Base View NALs (types 1, 5, 7, 8) into Annex-B scratch buffer.
+  * Returns total Annex-B bytes written; sets *p_has_vcl if type 1 or 5 found. */
+-static size_t HwExtractBaseAnnexB(decoder_sys_t *p_sys, const uint8_t *p_buf, size_t i_buf, bool *p_has_vcl)
++static size_t HwExtractBaseAnnexB(decoder_sys_t *p_sys, const uint8_t *p_buf, size_t i_buf, bool *p_has_vcl, bool *p_has_idr)
+ {
+     *p_has_vcl = false;
++    if (p_has_idr) *p_has_idr = false;
+     if (!p_buf || i_buf == 0)
+         return 0;
+ 
+@@ -1146,7 +1153,7 @@ static size_t HwExtractBaseAnnexB(decoder_sys_t *p_sys, const uint8_t *p_buf, si
+                 uint8_t nt = p_buf[nal_start] & 0x1f;
+                 if (nt == 1 || nt == 5 || nt == 7 || nt == 8)
+                 {
+-                    if (nt == 1 || nt == 5) *p_has_vcl = true;
++                    if (nt == 1 || nt == 5) { *p_has_vcl = true; if (nt == 5 && p_has_idr) *p_has_idr = true; }
+                     if (!HwEnsureAnnexbCap(p_sys, out_pos + 4 + nal_len))
+                         return 0;
+                     p_sys->hw_annexb_buf[out_pos++] = 0;
+@@ -1175,7 +1182,7 @@ static size_t HwExtractBaseAnnexB(decoder_sys_t *p_sys, const uint8_t *p_buf, si
+                 uint8_t nt = p_buf[pos] & 0x1f;
+                 if (nt == 1 || nt == 5 || nt == 7 || nt == 8)
+                 {
+-                    if (nt == 1 || nt == 5) *p_has_vcl = true;
++                    if (nt == 1 || nt == 5) { *p_has_vcl = true; if (nt == 5 && p_has_idr) *p_has_idr = true; }
+                     if (!HwEnsureAnnexbCap(p_sys, out_pos + 4 + nal_len))
+                         return 0;
+                     p_sys->hw_annexb_buf[out_pos++] = 0;
+@@ -1373,7 +1380,8 @@ static int Decode(decoder_t *p_dec, block_t *p_block)
+     if (p_sys->b_hw_active && p_sys->hw_codec)
+     {
+         bool has_base_vcl = false;
+-        size_t base_len = HwExtractBaseAnnexB(p_sys, p_block->p_buffer, p_block->i_buffer, &has_base_vcl);
++        bool has_base_idr = false;
++        size_t base_len = HwExtractBaseAnnexB(p_sys, p_block->p_buffer, p_block->i_buffer, &has_base_vcl, &has_base_idr);
+         int64_t hw_key = 0;
+ 
+         if (base_len > 0)
+@@ -1383,12 +1391,32 @@ static int Decode(decoder_t *p_dec, block_t *p_block)
+                 /* Inline SPS/PPS without a slice: mark CODEC_CONFIG so OMX does not push ts into reorder queue */
+                 HwQueueAnnexB(p_dec, p_sys->hw_annexb_buf, base_len, 0, HW_AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG);
+             }
++            else if (p_sys->b_hw_wait_idr && !has_base_idr)
++            {
++                /* Waiting for next clean IDR after an NVDEC queue miss: decode base on CPU to avoid DPB smearing */
++                has_base_vcl = false;
++            }
+             else if (p_block->i_pts > VLC_TICK_INVALID && !HwIsKeyInFifo(p_sys, (int64_t)p_block->i_pts))
+             {
++                if (p_sys->b_hw_wait_idr && has_base_idr)
++                {
++                    p_sys->b_hw_wait_idr = false;
++                    msg_Info(p_dec, "VLC4MVC: NVDEC resynced cleanly on IDR keyframe");
++                }
+                 /* MUST pass real display-order PTS: OMX.Nvidia.h264.decode sorts presentationTimeUs ascending! */
+                 hw_key = (int64_t)p_block->i_pts;
+                 if (!HwQueueAnnexB(p_dec, p_sys->hw_annexb_buf, base_len, hw_key, 0))
+                 {
++                    /* NEVER silently skip an NVDEC reference frame (that corrupts NVDEC's DPB and smears the GOP).
++                     * Drain already-queued frames, flush NVDEC, and decode on CPU until the next clean IDR. */
++                    HwPumpFifo(p_dec, true);
++                    if (p_sys->b_hw_active && p_sys->hw_codec)
++                    {
++                        for (int i = 0; i < HW_CACHE_CAP; i++)
++                            p_sys->hw_cache[i].valid = false;
++                        p_sys->hw_api.flush(p_sys->hw_codec);
++                        p_sys->b_hw_wait_idr = true;
++                    }
+                     has_base_vcl = false;
+                 }
+             }
+-- 
+2.43.0
+
